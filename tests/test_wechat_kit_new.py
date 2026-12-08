@@ -11,6 +11,9 @@ from unittest.mock import patch
 from click.testing import CliRunner
 
 from wechat_kit.commands.biz import parse_biz_xml
+from wechat_kit.commands.biz_read import parse_wechat_article_html
+from wechat_kit.commands.files import resolve_hardlink_path
+from wechat_kit.commands.finder import parse_finder_feed_xml
 from wechat_kit.commands.sns_local import parse_sns_xml
 from wechat_kit.core.bridge_client import BridgeClient
 from wechat_kit.main import cli
@@ -62,6 +65,74 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(parsed["text"], "今天天气不错")
         self.assertEqual(parsed["location"], "北京 · 朝阳公园")
         self.assertEqual(parsed["media_count"], 2)
+
+    def test_parse_wechat_article_html_and_captcha_detection(self):
+        sample_html = """
+        <html><head>
+          <meta property="og:title" content="测试公众号标题">
+          <meta property="og:description" content="摘要文本">
+        </head><body>
+          <h1 id="activity-name">测试公众号标题</h1>
+          <a id="js_name">AI 研究社</a>
+          <script>var ct = "1765001234";</script>
+          <div id="js_content" class="rich_media_content">
+            <h2>第一部分</h2>
+            <p>这是正文第一段。</p>
+            <img data-src="https://mmbiz.qpic.cn/img1.jpg" />
+          </div>
+        </body></html>
+        """
+        art = parse_wechat_article_html(sample_html, url="https://mp.weixin.qq.com/s/test")
+        self.assertEqual(art["title"], "测试公众号标题")
+        self.assertEqual(art["account_name"], "AI 研究社")
+        self.assertEqual(art["image_count"], 1)
+        self.assertIn("## 第一部分", art["content_markdown"])
+        self.assertIn("这是正文第一段。", art["content_markdown"])
+
+        with self.assertRaises(RuntimeError):
+            parse_wechat_article_html("<html>环境异常，请完成验证 wappoc_appmsgcaptcha</html>")
+
+    def test_parse_finder_feed_xml(self):
+        xml = """
+        <msg><appmsg><finderFeed>
+          <objectId>147000001</objectId>
+          <objectNonceId>nonce_abc</objectNonceId>
+          <feedType>4</feedType>
+          <nickname>科技博主</nickname>
+          <username>v2_author@finder</username>
+          <desc>最新模型实测视频</desc>
+          <mediaList><media>
+            <coverUrl>https://finder.example/cover.jpg</coverUrl>
+            <url>https://finder.example/video.mp4</url>
+            <videoPlayDuration>45</videoPlayDuration>
+          </media></mediaList>
+        </finderFeed></appmsg></msg>
+        """
+        parsed = parse_finder_feed_xml(xml)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["object_id"], "147000001")
+        self.assertEqual(parsed["author"], "科技博主")
+        self.assertEqual(parsed["duration_sec"], 45)
+        self.assertEqual(parsed["cover_url"], "https://finder.example/cover.jpg")
+
+    def test_resolve_hardlink_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = os.path.join(tmp, "msg", "file", "2026-12", "report.pdf")
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp, "wb") as f:
+                f.write(b"%PDF")
+            resolved = resolve_hardlink_path(tmp, "file", "2026-12", "0", "report.pdf")
+            self.assertEqual(resolved, fp)
+
+    def test_send_media_and_pat_dry_run(self):
+        runner = CliRunner()
+        r1 = runner.invoke(cli, ["send-image", "wxid_demo", "/tmp/a.png", "--dry-run"])
+        self.assertEqual(r1.exit_code, 0, r1.output)
+        self.assertEqual(json.loads(r1.output)["target_id"], "wxid_demo")
+
+        r2 = runner.invoke(cli, ["pat", "123@chatroom", "--member", "wxid_bob", "--dry-run"])
+        self.assertEqual(r2.exit_code, 0, r2.output)
+        self.assertEqual(json.loads(r2.output)["member_id"], "wxid_bob")
 
 
 class TestBridgeClientAndCLI(unittest.TestCase):

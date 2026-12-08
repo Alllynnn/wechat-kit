@@ -103,3 +103,128 @@ def send_voice(app, target, audio_file, duration_ms, chat_type):
         sys.exit(1)
 
     output_json({"ok": True, "target_id": target_id, "duration_ms": duration_ms, "response": resp})
+
+
+def _to_file_spec(source: str, *, prefer_base64: bool = True) -> str:
+    if source.startswith(("http://", "https://", "base64://", "file://")):
+        return source
+    abs_path = os.path.abspath(os.path.expanduser(source))
+    if not os.path.isfile(abs_path):
+        click.echo(f"本地文件不存在: {abs_path}", err=True)
+        sys.exit(1)
+    if prefer_base64:
+        with open(abs_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        return f"base64://{b64}"
+    return f"file://{abs_path}"
+
+
+@click.command("send-image")
+@click.argument("target")
+@click.argument("image_source")
+@click.option("--type", "chat_type", type=click.Choice(["auto", "private", "group"]), default="auto")
+@click.option("--dry-run", is_flag=True, help="仅校验参数与目标解析，不实际发送")
+@click.pass_obj
+def send_image(app, target, image_source, chat_type, dry_run):
+    """发送图片消息（支持本地图片路径、file://、base64:// 或 http(s):// URL）。"""
+    target_id = _resolve_target(app, target)
+    is_group = target_id.endswith("@chatroom") if chat_type == "auto" else (chat_type == "group")
+    if dry_run:
+        output_json(
+            {
+                "dry_run": True,
+                "target_id": target_id,
+                "chat_type": "group" if is_group else "private",
+                "image_source": image_source,
+            }
+        )
+        return
+    file_spec = _to_file_spec(image_source, prefer_base64=True)
+    try:
+        resp = app.bridge.send_media(target_id, "image", file_spec, is_group=is_group)
+    except BridgeError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    output_json({"ok": True, "target_id": target_id, "type": "image", "response": resp})
+
+
+@click.command("send-file")
+@click.argument("target")
+@click.argument("file_source")
+@click.option("--type", "chat_type", type=click.Choice(["auto", "private", "group"]), default="auto")
+@click.option("--dry-run", is_flag=True, help="仅校验参数与目标解析，不实际发送")
+@click.pass_obj
+def send_file(app, target, file_source, chat_type, dry_run):
+    """发送文件消息（支持本地路径或 URL，走 bridge send_file_simple 通道）。"""
+    target_id = _resolve_target(app, target)
+    is_group = target_id.endswith("@chatroom") if chat_type == "auto" else (chat_type == "group")
+    if dry_run:
+        output_json(
+            {
+                "dry_run": True,
+                "target_id": target_id,
+                "chat_type": "group" if is_group else "private",
+                "file_source": file_source,
+            }
+        )
+        return
+    file_spec = _to_file_spec(file_source, prefer_base64=False)
+    try:
+        resp = app.bridge.send_media(target_id, "file", file_spec, is_group=is_group)
+    except BridgeError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    output_json({"ok": True, "target_id": target_id, "type": "file", "response": resp})
+
+
+@click.command("send-video")
+@click.argument("target")
+@click.argument("video_source")
+@click.option("--type", "chat_type", type=click.Choice(["auto", "private", "group"]), default="auto")
+@click.option("--dry-run", is_flag=True, help="仅校验参数与目标解析，不实际发送")
+@click.pass_obj
+def send_video(app, target, video_source, chat_type, dry_run):
+    """发送视频消息（支持本地 mp4 路径或 URL）。"""
+    target_id = _resolve_target(app, target)
+    is_group = target_id.endswith("@chatroom") if chat_type == "auto" else (chat_type == "group")
+    if dry_run:
+        output_json(
+            {
+                "dry_run": True,
+                "target_id": target_id,
+                "chat_type": "group" if is_group else "private",
+                "video_source": video_source,
+            }
+        )
+        return
+    file_spec = _to_file_spec(video_source, prefer_base64=False)
+    try:
+        resp = app.bridge.send_media(target_id, "video", file_spec, is_group=is_group)
+    except BridgeError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    output_json({"ok": True, "target_id": target_id, "type": "video", "response": resp})
+
+
+@click.command("pat")
+@click.argument("target")
+@click.option("--member", default="", help="群聊拍一拍时的目标群成员（支持昵称/备注或 wxid）")
+@click.option("--dry-run", is_flag=True, help="仅校验目标解析，不实际发送")
+@click.pass_obj
+def pat(app, target, member, dry_run):
+    """发送拍一拍（需在 4_2_1_9_mac.json 开启 r3PatSend=true）。"""
+    target_id = _resolve_target(app, target)
+    is_group = target_id.endswith("@chatroom")
+    member_id = _resolve_target(app, member) if member else ("" if is_group else target_id)
+    if is_group and not member_id:
+        click.echo("群聊拍一拍需要通过 `--member` 指定要拍的群成员。", err=True)
+        sys.exit(1)
+    if dry_run:
+        output_json({"dry_run": True, "target_id": target_id, "member_id": member_id, "is_group": is_group})
+        return
+    try:
+        resp = app.bridge.send_pat(target_id, member_id=member_id, is_group=is_group)
+    except BridgeError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    output_json({"ok": True, "target_id": target_id, "member_id": member_id, "response": resp})

@@ -119,6 +119,36 @@ class BridgeClient:
             return self._request("POST", "/send_group_msg", {"group_id": target_id, "message": segments}, timeout=65.0)
         return self._request("POST", "/send_private_msg", {"user_id": target_id, "message": segments}, timeout=65.0)
 
+    def send_media(
+        self,
+        target_id: str,
+        media_type: str,
+        file_spec: str,
+        *,
+        is_group: bool | None = None,
+    ) -> Any:
+        """Send image / file / video via OneBot bridge (supports file://, base64://, or http(s)://)."""
+        group = is_group if is_group is not None else target_id.endswith("@chatroom")
+        segments = [{"type": media_type, "data": {"file": file_spec}}]
+        if group:
+            return self._request("POST", "/send_group_msg", {"group_id": target_id, "message": segments}, timeout=90.0)
+        return self._request("POST", "/send_private_msg", {"user_id": target_id, "message": segments}, timeout=90.0)
+
+    def send_pat(
+        self,
+        target_id: str,
+        *,
+        member_id: str = "",
+        is_group: bool | None = None,
+    ) -> Any:
+        """Send a WeChat pat (拍一拍) to a friend or group member (requires r3PatSend=true)."""
+        group = is_group if is_group is not None else target_id.endswith("@chatroom")
+        if group:
+            segments = [{"type": "pat", "data": {"qq": member_id}}]
+            return self._request("POST", "/send_group_msg", {"group_id": target_id, "message": segments}, timeout=30.0)
+        segments = [{"type": "pat", "data": {"qq": member_id or target_id}}]
+        return self._request("POST", "/send_private_msg", {"user_id": target_id, "message": segments}, timeout=30.0)
+
     # ---- Inbound media ----
 
     def fetch_image(self, message_id: str) -> Any:

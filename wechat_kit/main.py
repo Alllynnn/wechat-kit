@@ -1,4 +1,4 @@
-"""wechat-kit (wx) 统一入口 — 本地只读查库 + 实时 OneBot Bridge 主动交互"""
+"""wechat-kit (wx) 统一入口 — 本地只读全库查询 + 实时 OneBot Bridge 主动交互"""
 
 import sys
 
@@ -13,11 +13,16 @@ _BRIDGE_ONLY_COMMANDS = {
     "bridge",
     "send",
     "send-voice",
+    "send-image",
+    "send-file",
+    "send-video",
+    "pat",
     "fetch-image",
     "fetch-voice",
     "voice-status",
     "sns",
     "archive",
+    "biz-read",
 }
 
 
@@ -38,25 +43,25 @@ def cli(ctx, config_path):
     本地只读查库（SQLCipher，零风控）:
       wx init                                # 首次使用：提取密钥
       wx sessions --limit 10                 # 最近会话列表
-      wx unread                              # 查看未读会话
+      wx unread / new-messages               # 未读会话 / 增量新消息
       wx history "AI交流群" --limit 20       # 查看历史消息
       wx search "关键词" --chat "AI交流群"   # 全文搜索消息
-      wx contacts --query "张"               # 搜索联系人/群
-      wx members "AI交流群"                  # 查看群成员
-      wx favorites --limit 20                # 查看微信收藏夹
-      wx biz --days 7 --limit 20             # 查询公众号/服务号推送文章
-      wx sns-local --limit 20                # 查询本地缓存朋友圈
-      wx solitaire --limit 10                # 查询群接龙
-      wx stats / export / new-messages       # 统计、导出与增量消息
+      wx contacts / members / favorites      # 通讯录 / 群成员 / 收藏夹
+      wx files --kind file --exists-only     # 检索本地落盘的文件/图片/视频路径
+      wx biz --days 7 --limit 20             # 查询公众号/服务号推送文章列表
+      wx biz-read "<mp.weixin.qq.com URL>"   # 抓取公众号文章正文并转 Markdown
+      wx finder list [--source chat|fav|sns] # 视频号聚合检索（支持 download 封面/媒体）
+      wx voice-local [--export <svr_id>]     # 本地历史语音检索与 SILK 导出
+      wx emoticons [--packs]                 # 自定义表情包与商店专辑
+      wx sns-local / solitaire / stats / export
 
     \b
     实时 Hook / 主动交互（OneBot Bridge 127.0.0.1:58080）:
-      wx bridge status                       # 查看微信、Bridge、开关与 LaunchAgent 状态
-      wx send "张三" "你好"                  # 按备注/昵称/群名或 wxid 发消息
-      wx fetch-image <message_id>            # 下载入站图片（供多模态识图）
-      wx fetch-voice <message_id>            # 下载入站语音（供转写）
-      wx sns status / timeline / media       # 实时朋友圈读写与配图解密
-      wx archive [--recalls]                 # 查看实时群归档与防撤回记录
+      wx bridge status | toggle              # 查看微信、Bridge、开关与 LaunchAgent 状态
+      wx send / send-image / send-file / send-video / send-voice / pat
+      wx fetch-image / fetch-voice / voice-status
+      wx sns status | timeline | sync | detail | media | post | comment | like
+      wx archive [--recalls]                 # 实时群归档与防撤回记录
     """
     if ctx.invoked_subcommand in ("init", "version"):
         return
@@ -85,16 +90,21 @@ from .commands.sessions import sessions
 from .commands.stats import stats
 from .commands.unread import unread
 
-# ---- 2. 新增本地只读库命令 ----
+# ---- 2. 新增本地只读库 & 内容解析命令 ----
 from .commands.biz import biz
+from .commands.biz_read import biz_read
+from .commands.emoticons import emoticons
+from .commands.files import files
+from .commands.finder import finder
 from .commands.sns_local import sns_local
 from .commands.solitaire import solitaire
+from .commands.voice_local import voice_local
 
 # ---- 3. 新增实时 Bridge 与归档命令 ----
 from .commands.archive import archive
 from .commands.bridge import bridge
 from .commands.media import fetch_image, fetch_voice, voice_status
-from .commands.send import send, send_voice
+from .commands.send import pat, send, send_file, send_image, send_video, send_voice
 from .commands.sns import sns
 
 for _cmd in (
@@ -109,11 +119,20 @@ for _cmd in (
     favorites,
     stats,
     export,
+    files,
     biz,
+    biz_read,
+    finder,
+    voice_local,
+    emoticons,
     sns_local,
     solitaire,
     send,
+    send_image,
+    send_file,
+    send_video,
     send_voice,
+    pat,
     fetch_image,
     fetch_voice,
     voice_status,

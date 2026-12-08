@@ -44,7 +44,12 @@ wx init
 | `wx contacts [--query "<词>"]` | 搜索联系人 / 群聊 |
 | `wx members "<群名>"` | 查看群成员名单 |
 | `wx favorites [--limit 20]` | 查看微信收藏夹 |
-| `wx biz [--account "<号>"] [--days 7]` | 查询公众号 / 服务号推送文章与链接 |
+| `wx files [--kind file\|image\|video\|all] [--ext pdf] [--exists-only]` | 检索本地落盘的聊天文件、图片、视频真实磁盘路径（`hardlink.db`） |
+| `wx biz [--account "<号>"] [--days 7]` | 查询公众号 / 服务号推送文章列表与链接 |
+| `wx biz-read "<mp.weixin.qq.com URL>" [--save out.md]` | 抓取公众号文章正文、图片并导出 Markdown |
+| `wx finder list [--source chat\|favorite\|sns]` / `wx finder download <id> -o <file>` | 视频号本地聚合检索（聊天/收藏/朋友圈）与封面/媒体下载 |
+| `wx voice-local [--export <svr_id> -o out.silk]` | 查询本地历史语音并导出 SILK v3 音频 |
+| `wx emoticons [--packs]` | 查询自定义表情包与表情商店专辑 |
 | `wx sns-local [--author "<人>"] [--notifications]` | 查询本地缓存朋友圈与互动通知 |
 | `wx solitaire [--chat "<群>"]` | 查询群接龙 |
 | `wx stats "<群名>"` / `wx export "<群名>"` | 聊天活跃度统计 / 导出 Markdown |
@@ -56,9 +61,9 @@ wx init
 | 命令 | 说明 |
 |---|---|
 | `wx bridge status \| start \| stop \| restart \| logs` | 查看与管理 WeChat-Chatter、Bridge 和 LaunchAgent |
-| `wx bridge toggle --sns-enable true --sns-write false` | 切换 `4_2_1_9_mac.json` 中的发送 / 朋友圈 / 语音开关 |
+| `wx bridge toggle --sns-enable true --sns-write false --pat-send false` | 切换 `4_2_1_9_mac.json` 中的发送 / 朋友圈 / 语音 / 拍一拍开关 |
 | `wx send "<昵称/群名/wxid>" "<文本>" [--at "<成员>"] [--dry-run]` | 发送文本消息（自动用通讯录解析目标） |
-| `wx send-voice "<目标>" <16k.wav> --duration-ms 3000` | 发送原生微信语音（需 `r3VoiceSend=true`） |
+| `wx send-image` / `wx send-file` / `wx send-video` / `wx send-voice` / `wx pat` | 发送图片、文件、视频、原生语音与拍一拍 |
 | `wx fetch-image <message_id>` | 下载并解密入站聊天图片 |
 | `wx fetch-voice <message_id>` | 下载入站聊天语音 |
 | `wx voice-status` | 查看语音通道状态 |

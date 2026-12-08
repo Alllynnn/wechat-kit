@@ -208,8 +208,9 @@ def bridge_logs(app, target, stderr, lines):
 @click.option("--sns-write", type=click.Choice(["true", "false"]), default=None, help="开关朋友圈写接口（发布/评论/点赞）")
 @click.option("--voice-send", type=click.Choice(["true", "false"]), default=None, help="开关语音发送 (r3VoiceSend)")
 @click.option("--appmsg-send", type=click.Choice(["true", "false"]), default=None, help="开关 AppMsg 发送 (r3AppMsgSend)")
+@click.option("--pat-send", type=click.Choice(["true", "false"]), default=None, help="开关拍一拍发送 (r3PatSend)")
 @click.pass_obj
-def bridge_toggle(app, enable_send, sns_enable, sns_write, voice_send, appmsg_send):
+def bridge_toggle(app, enable_send, sns_enable, sns_write, voice_send, appmsg_send, pat_send):
     """安全切换 Hook 版本 JSON 中的功能开关（修改后需重启微信与 bridge 生效）。"""
     conf_path = app.bridge_settings["wechat_conf"]
     if not os.path.exists(conf_path):
@@ -237,6 +238,9 @@ def bridge_toggle(app, enable_send, sns_enable, sns_write, voice_send, appmsg_se
     if appmsg_send is not None:
         data["r3AppMsgSend"] = appmsg_send
         updates["r3AppMsgSend"] = appmsg_send
+    if pat_send is not None:
+        data["r3PatSend"] = pat_send
+        updates["r3PatSend"] = pat_send
 
     if not updates:
         click.echo("未指定任何开关参数。请用 `--help` 查看可用选项。", err=True)
