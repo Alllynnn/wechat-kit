@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import os
+import random
 import sys
+import time
 
 import click
 
@@ -35,10 +37,13 @@ def _resolve_target(app, target: str) -> str:
     help="会话类型（默认按 @chatroom 自动识别）",
 )
 @click.option("--at", "at_targets", multiple=True, help="群聊 @ 成员（可多次传入，支持昵称/备注或 wxid）")
+@click.option("--split", "split_bubbles", is_flag=True, help="按换行符拆分为多条短气泡并模拟打字间隔逐条发送")
+@click.option("--delay-min", type=float, default=1.2, show_default=True, help="--split 最小气泡间隔秒数")
+@click.option("--delay-max", type=float, default=2.8, show_default=True, help="--split 最大气泡间隔秒数")
 @click.option("--dry-run", is_flag=True, help="仅解析目标并输出将发送的 JSON，不实际发送")
 @click.option("--format", "fmt", type=click.Choice(["json", "text"]), default="json")
 @click.pass_obj
-def send(app, target, text, chat_type, at_targets, dry_run, fmt):
+def send(app, target, text, chat_type, at_targets, split_bubbles, delay_min, delay_max, dry_run, fmt):
     """发送文本消息（支持按好友备注/昵称/群名自动解析，或直接传 wxid/@chatroom）。"""
     target_id = _resolve_target(app, target)
     is_group = target_id.endswith("@chatroom") if chat_type == "auto" else (chat_type == "group")
@@ -47,6 +52,14 @@ def send(app, target, text, chat_type, at_targets, dry_run, fmt):
     for member in at_targets:
         resolved_at.append(_resolve_target(app, member))
 
+    if split_bubbles:
+        normalized = text.replace("|||", "\n")
+        chunks = [ln.strip() for ln in normalized.splitlines() if ln.strip()]
+        if not chunks:
+            chunks = [text]
+    else:
+        chunks = [text]
+
     if dry_run:
         preview = {
             "dry_run": True,
@@ -54,33 +67,48 @@ def send(app, target, text, chat_type, at_targets, dry_run, fmt):
             "target_id": target_id,
             "chat_type": "group" if is_group else "private",
             "at": resolved_at,
+            "split": split_bubbles,
+            "chunks": chunks,
             "text": text,
         }
         output_json(preview)
         return
 
-    try:
-        resp = app.bridge.send_message(target_id, text, is_group=is_group, at_users=resolved_at)
-    except BridgeError as exc:
-        click.echo(str(exc), err=True)
-        sys.exit(1)
+    responses = []
+    lo = max(0.0, float(delay_min))
+    hi = max(lo, float(delay_max))
+    for idx, chunk in enumerate(chunks):
+        if idx > 0 and hi > 0:
+            time.sleep(random.uniform(lo, hi))
+        try:
+            resp = app.bridge.send_message(
+                target_id,
+                chunk,
+                is_group=is_group,
+                at_users=resolved_at if idx == 0 else [],
+            )
+        except BridgeError as exc:
+            click.echo(str(exc), err=True)
+            sys.exit(1)
 
-    sent_msg_id = ""
-    if isinstance(resp, dict):
-        data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
-        sent_msg_id = str(data.get("message_id") or data.get("msg_id") or "")
-    record_ai_sent(target_id, text, message_id=sent_msg_id, only_if_initialized=True)
+        sent_msg_id = ""
+        if isinstance(resp, dict):
+            data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+            sent_msg_id = str(data.get("message_id") or data.get("msg_id") or "")
+        record_ai_sent(target_id, chunk, message_id=sent_msg_id, only_if_initialized=True)
+        responses.append(resp)
 
     result = {
         "ok": True,
         "target_id": target_id,
         "chat_type": "group" if is_group else "private",
-        "response": resp,
+        "sent_count": len(chunks),
+        "response": responses[-1] if len(responses) == 1 else responses,
     }
     if fmt == "json":
         output_json(result)
     else:
-        output_text(f"已发送到 {target_id}")
+        output_text(f"已发送到 {target_id}（{len(chunks)} 条）")
 
 
 @click.command("send-voice")

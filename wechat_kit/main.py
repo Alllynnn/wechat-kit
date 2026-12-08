@@ -28,6 +28,7 @@ _BRIDGE_ONLY_COMMANDS = {
     "biz-read",
     "daemon",
     "astrbot",
+    "companion",
 }
 
 
@@ -110,6 +111,7 @@ from .commands.archive import archive
 from .commands.astrbot import astrbot
 from .commands.bridge import bridge
 from .commands.channels import channels
+from .commands.companion import companion
 from .commands.daemon import daemon
 from .commands.media import fetch_image, fetch_voice, voice_status
 from .commands.mp import mp
@@ -152,6 +154,7 @@ for _cmd in (
     archive,
     daemon,
     astrbot,
+    companion,
 ):
     cli.add_command(_cmd)
 

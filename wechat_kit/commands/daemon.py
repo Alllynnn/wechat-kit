@@ -503,14 +503,20 @@ def daemon_restart():
     """重启 LaunchAgent。"""
     label, plist_path = _find_launch_agent()
     uid = os.getuid()
-    subprocess.run(["launchctl", "bootout", f"gui/{uid}/{label}"], capture_output=True, check=False)
-    if not plist_path.is_file():
-        click.echo(f"LaunchAgent plist 不存在: {plist_path}", err=True)
-        sys.exit(1)
-    proc = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist_path)], capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        click.echo(f"重启失败: {proc.stderr.strip()}", err=True)
-        sys.exit(1)
+    st = _launchctl_status(label)
+    if st["loaded"]:
+        proc = subprocess.run(["launchctl", "kickstart", "-k", f"gui/{uid}/{label}"], capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            click.echo(f"重启失败: {proc.stderr.strip()}", err=True)
+            sys.exit(1)
+    else:
+        if not plist_path.is_file():
+            click.echo(f"LaunchAgent plist 不存在: {plist_path}", err=True)
+            sys.exit(1)
+        proc = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist_path)], capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            click.echo(f"重启失败: {proc.stderr.strip()}", err=True)
+            sys.exit(1)
     time.sleep(0.5)
     output_json({"ok": True, "label": label, "status": _launchctl_status(label)})
 

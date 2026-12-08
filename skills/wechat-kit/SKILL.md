@@ -77,6 +77,9 @@ Check health first if a bridge call fails: `wx bridge status`.
 - **AstrBot Companion Bot Reverse-WS Bridge (`wx astrbot`)**:
   - Bridges `inbox.db` + OneBot HTTP bridge to a local AstrBot `aiocqhttp` Reverse-WS server (`ws://127.0.0.1:6199/ws`) with stable `wxid <-> int` ID mapping, 3s message debounce, strict `allowed_chats` gate, and **PAUSED-by-default** kill-switch.
   - Manage: `wx astrbot status|pause|resume|allow-chat "<name_or_wxid>" [--allow-self]|deny-chat "<target>"|set-ws|install-agent|logs`
+- **Built-in Companion Lane (`wx companion` + `wx send --split`)**:
+  - Dedicated `companion` lane on `wechat-inbox-daemon` with 4s multi-message debounce, editable `persona.md` + `memory.md`, bubble-splitting `wx send <target> "<text>" --split`, and **PAUSED-by-default** gate (zero API key needed when bound to local T3 Code Webhook).
+  - Manage: `wx companion init|status|allow-chat "<target>" [--allow-self]|deny-chat "<target>"|pause|resume|persona|memory`
 
 ## Operating Rules
 

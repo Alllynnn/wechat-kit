@@ -328,6 +328,75 @@ class InboxDaemonTests(unittest.TestCase):
             self.assertEqual(res_rule.exit_code, 0, res_rule.output)
             self.assertEqual(json.loads(res_rule.output)["total_rules"], 1)
 
+    def test_companion_lane_debounce_ignore_self_and_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / "state"
+            db_path = root / "inbox.db"
+            con = _create_inbox_db(db_path)
+            runner = CliRunner()
+
+            r_init = runner.invoke(cli, ["companion", "--state-dir", str(state_dir), "init"])
+            self.assertEqual(r_init.exit_code, 0, r_init.output)
+            self.assertEqual(json.loads(r_init.output)["mode"], "PAUSED")
+
+            r_allow = runner.invoke(
+                cli, ["companion", "--state-dir", str(state_dir), "allow-chat", "wxid_friend"]
+            )
+            self.assertEqual(r_allow.exit_code, 0, r_allow.output)
+
+            r_resume = runner.invoke(cli, ["companion", "--state-dir", str(state_dir), "resume"])
+            self.assertEqual(r_resume.exit_code, 0, r_resume.output)
+            self.assertEqual(json.loads(r_resume.output)["mode"], "ACTIVE")
+
+            save_json_atomic(
+                state_dir / "webhook-companion.json",
+                {
+                    "webhook_url": "https://example.invalid/companion",
+                    "secret": "comp-secret",
+                    "signature_header": "x-wechat-companion-sig",
+                    "signature_prefix": "sha256=",
+                    "webhook_kind": "wechat_companion_events",
+                },
+            )
+
+            posted = []
+
+            def fake_poster(wcfg, payload):
+                posted.append(payload)
+                return True, 200, "ok"
+
+            # Cold start
+            poll_once(state_dir=state_dir, db_path=db_path, now=2000.0, poster=fake_poster)
+
+            # Self-sent message to friend must be ignored (ignore_self=True)
+            _insert_row(con, message_id="s1", chat_id="wxid_friend", is_self=1, content="我发的")
+            r_self = poll_once(state_dir=state_dir, db_path=db_path, now=2001.0, poster=fake_poster)
+            self.assertEqual(r_self["matched"], 0)
+
+            # Friend sends 2 rapid messages -> debounced for 4.0s
+            _insert_row(con, message_id="f1", chat_id="wxid_friend", is_self=0, content="在吗")
+            r_f1 = poll_once(state_dir=state_dir, db_path=db_path, now=2002.0, poster=fake_poster)
+            self.assertEqual(r_f1["matched"], 1)
+            self.assertEqual(len(posted), 0)
+            self.assertEqual(r_f1["actions"][0]["action"], "debouncing")
+
+            _insert_row(con, message_id="f2", chat_id="wxid_friend", is_self=0, content="今晚吃啥")
+            poll_once(state_dir=state_dir, db_path=db_path, now=2004.0, poster=fake_poster)
+            self.assertEqual(len(posted), 0)
+
+            # After 4s debounce window -> fires 1 merged webhook!
+            poll_once(state_dir=state_dir, db_path=db_path, now=2008.5, poster=fake_poster)
+            self.assertEqual(len(posted), 1)
+            self.assertEqual(posted[0]["kind"], "wechat_companion_events")
+            self.assertEqual(posted[0]["lane"], "companion")
+
+            # Verify wx send --split --dry-run splits bubbles cleanly
+            r_split = runner.invoke(cli, ["send", "wxid_friend", "第一句\n第二句", "--split", "--dry-run"])
+            self.assertEqual(r_split.exit_code, 0, r_split.output)
+            self.assertEqual(json.loads(r_split.output)["chunks"], ["第一句", "第二句"])
+            con.close()
+
 
 if __name__ == "__main__":
     unittest.main()

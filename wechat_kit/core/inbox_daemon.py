@@ -294,11 +294,18 @@ def match_inbox_event(
         if not isinstance(rule, dict) or not rule.get("enabled", True):
             continue
         rule_chats = [str(c) for c in (rule.get("chats") or []) if str(c).strip()]
+        if "chats" in rule and not rule_chats and bool(rule.get("strict_chats", False)):
+            continue
         target_chats = rule_chats if rule_chats else allowed_chats
         if not _chat_matches(ev, target_chats):
             continue
-        if bool(rule.get("require_self", True)) and not is_self:
-            continue
+        if bool(rule.get("require_self", True)):
+            if not is_self:
+                continue
+        elif bool(rule.get("ignore_self", False)) and is_self:
+            allow_self_chats = [str(c) for c in (rule.get("allow_self_chats") or []) if str(c).strip()]
+            if not _chat_matches(ev, allow_self_chats):
+                continue
         if not _sender_matches(ev, [str(s) for s in (rule.get("senders") or [])]):
             continue
 
@@ -424,6 +431,7 @@ def lane_paths(state_dir: Path, lane: str = "default", cfg: Optional[Dict[str, A
             or (cfg or {}).get("fallback_cooldown_secs")
             or 120.0
         ),
+        "debounce_secs": max(0.0, float(lane_cfg.get("debounce_secs") or 0.0)),
     }
 
 
@@ -559,6 +567,12 @@ def flush_lane_wakeups(
         cooldown = float(lp["fallback_cooldown_secs"])
 
         if now < next_retry_ts:
+            continue
+
+        debounce_secs = float(lp.get("debounce_secs") or 0.0)
+        last_queued_ts = float(st.get("last_queued_ts") or 0.0)
+        if debounce_secs > 0 and last_queued_ts > 0 and (now - last_queued_ts) < debounce_secs:
+            actions.append({"lane": lane_name, "action": "debouncing", "queued_id": latest_queued_id})
             continue
 
         ready_for_next = processed_id >= last_pushed_id
@@ -723,6 +737,7 @@ def poll_once(
         append_jsonl_bounded(lp["queue_file"], matched)
         st = push_state.setdefault(lane_name, {})
         st["latest_queued_id"] = max(int(st.get("latest_queued_id") or 0), ev_id)
+        st["last_queued_ts"] = now_ts
         state_dirty = True
         matched_count += 1
         _log(
