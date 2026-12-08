@@ -47,7 +47,10 @@ wx init
 | `wx files [--kind file\|image\|video\|all] [--ext pdf] [--exists-only]` | 检索本地落盘的聊天文件、图片、视频真实磁盘路径（`hardlink.db`） |
 | `wx biz [--account "<号>"] [--days 7]` | 查询公众号 / 服务号推送文章列表与链接 |
 | `wx biz-read "<mp.weixin.qq.com URL>" [--save out.md]` | 抓取公众号文章正文、图片并导出 Markdown |
-| `wx finder list [--source chat\|favorite\|sns]` / `wx finder download <id> -o <file>` | 视频号本地聚合检索（聊天/收藏/朋友圈）与封面/媒体下载 |
+| `wx finder list` / `wx finder search "<博主名>"` / `wx finder author "<博主名>" --all [--download]` | 视频号本地聚合 + 在线搜索博主、拉取主页全部视频并一键批量解密下载 MP4 |
+| `wx finder comments <id>` / `wx finder replays "<博主>"` / `wx finder tasks` | 视频号评论、直播回放与批量下载队列进度 |
+| `wx mp list` / `wx mp articles "<公众号/biz>" [--all]` | 公众号在线历史文章列表翻页拉取 |
+| `wx channels status \| start \| stop \| logs \| clash-snippet` | 管理本地 `wx_channels_download` 视频号/公众号引擎（附 Clash 协同规则） |
 | `wx voice-local [--export <svr_id> -o out.silk]` | 查询本地历史语音并导出 SILK v3 音频 |
 | `wx emoticons [--packs]` | 查询自定义表情包与表情商店专辑 |
 | `wx sns-local [--author "<人>"] [--notifications]` | 查询本地缓存朋友圈与互动通知 |

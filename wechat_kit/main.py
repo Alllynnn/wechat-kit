@@ -11,6 +11,9 @@ _BRIDGE_ONLY_COMMANDS = {
     "init",
     "version",
     "bridge",
+    "channels",
+    "mp",
+    "finder",
     "send",
     "send-voice",
     "send-image",
@@ -100,10 +103,12 @@ from .commands.sns_local import sns_local
 from .commands.solitaire import solitaire
 from .commands.voice_local import voice_local
 
-# ---- 3. 新增实时 Bridge 与归档命令 ----
+# ---- 3. 新增实时 Bridge、Channels/MP Sidecar 与归档命令 ----
 from .commands.archive import archive
 from .commands.bridge import bridge
+from .commands.channels import channels
 from .commands.media import fetch_image, fetch_voice, voice_status
+from .commands.mp import mp
 from .commands.send import pat, send, send_file, send_image, send_video, send_voice
 from .commands.sns import sns
 
@@ -138,6 +143,8 @@ for _cmd in (
     voice_status,
     sns,
     bridge,
+    channels,
+    mp,
     archive,
 ):
     cli.add_command(_cmd)

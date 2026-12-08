@@ -218,6 +218,47 @@ def load_bridge_settings(config_path=None):
     }
 
 
+def load_channels_settings(config_path=None):
+    """加载本地 wx_channels_download 代理/API sidecar 配置。"""
+    cfg, _ = _read_raw_config(config_path)
+    bridge = load_bridge_settings(config_path)
+    runtime_dir = bridge["runtime_dir"]
+
+    channels_url = (
+        os.environ.get("WECHAT_KIT_CHANNELS_URL")
+        or cfg.get("channels_url")
+        or "http://127.0.0.1:2022"
+    )
+    channels_token = (
+        os.environ.get("WECHAT_KIT_CHANNELS_TOKEN")
+        or cfg.get("channels_token")
+        or ""
+    )
+    channels_proxy_port = int(
+        os.environ.get("WECHAT_KIT_CHANNELS_PROXY_PORT")
+        or cfg.get("channels_proxy_port")
+        or 2023
+    )
+    default_dir = os.path.join(runtime_dir, "dist", "wx-channels-v261123")
+    channels_bin = (
+        os.environ.get("WECHAT_KIT_CHANNELS_BIN")
+        or cfg.get("channels_bin")
+        or os.path.join(default_dir, "wx_video_download")
+    )
+    channels_config = (
+        os.environ.get("WECHAT_KIT_CHANNELS_CONFIG")
+        or cfg.get("channels_config")
+        or os.path.join(default_dir, "config.yaml")
+    )
+    return {
+        "channels_url": channels_url,
+        "channels_token": channels_token,
+        "channels_proxy_port": channels_proxy_port,
+        "channels_bin": os.path.expanduser(channels_bin),
+        "channels_config": os.path.expanduser(channels_config),
+    }
+
+
 def load_config(config_path=None):
     """加载完整配置。默认从 ~/.wechat-kit/config.json 或 ~/.wechat-cli/config.json 读取。"""
     cfg, resolved_path = _read_raw_config(config_path)

@@ -32,9 +32,16 @@ Uses local SQLCipher decryption (`~/.wechat-kit` or `~/.wechat-cli` keys). Works
 - **Official Accounts (公众号列表 + 文章正文提取)**:
   - `wx biz [--account "<name>"] [--query "<kw>"] [--days 7] --limit 20`
   - `wx biz-read "<mp.weixin.qq.com URL>" [--format markdown] [--save <out.md>]`
-- **WeChat Channels / Finder (视频号聚合 + 封面/媒体下载)**:
-  - `wx finder list [--source all|chat|favorite|sns] [--chat "<name>"] [--author "<name>"] [--query "<kw>"] --limit 30`
-  - `wx finder download <object_id> [--kind cover|media] -o <file>`
+- **WeChat Channels / Finder (视频号本地聚合 + 在线博主全量抓取/批量下载)**:
+  - Local DB: `wx finder list [--source all|chat|favorite|sns] [--chat "<name>"] [--author "<name>"] [--query "<kw>"] --limit 30`
+  - Local cover/media: `wx finder download <object_id> [--kind cover|media] -o <file>`
+  - Online creator search: `wx finder search "<creator_name>"`
+  - Online creator full feed & batch MP4 download: `wx finder author "<creator_name_or_username>" [--all | --limit 20] [--download -o ~/Downloads/wx-channels] [--save-json out.json]`
+  - Online comments / live replays / download queue: `wx finder comments <id>` / `wx finder replays "<creator>"` / `wx finder tasks`
+- **Online Official Account History (公众号在线历史文章)**:
+  - `wx mp list [--query "<name>"]` / `wx mp articles "<biz_or_name>" [--all] --format text`
+- **Channels Sidecar Management**:
+  - `wx channels status|start|stop|logs|clash-snippet`
 - **Historical voices, custom emoticons, cached Moments, solitaire**:
   - `wx voice-local [--chat "<name>"] [--export <svr_id> -o <out.silk>] --limit 20`
   - `wx emoticons [--packs] [--query "<kw>"] --limit 30`

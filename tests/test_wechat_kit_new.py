@@ -14,8 +14,10 @@ from wechat_kit.commands.biz import parse_biz_xml
 from wechat_kit.commands.biz_read import parse_wechat_article_html
 from wechat_kit.commands.files import resolve_hardlink_path
 from wechat_kit.commands.finder import parse_finder_feed_xml
+from wechat_kit.commands.mp import _parse_msg_list_payload
 from wechat_kit.commands.sns_local import parse_sns_xml
 from wechat_kit.core.bridge_client import BridgeClient
+from wechat_kit.core.channels_client import ChannelsClient, summarize_channel_feed
 from wechat_kit.main import cli
 
 
@@ -147,6 +149,88 @@ class TestParsers(unittest.TestCase):
         r2 = runner.invoke(cli, ["pat", "123@chatroom", "--member", "wxid_bob", "--dry-run"])
         self.assertEqual(r2.exit_code, 0, r2.output)
         self.assertEqual(json.loads(r2.output)["member_id"], "wxid_bob")
+
+    def test_channels_author_pagination_and_download(self):
+        client = ChannelsClient(base_url="http://127.0.0.1:2022")
+        page1 = {
+            "code": 0,
+            "data": {
+                "data": {
+                    "object": [
+                        {
+                            "id": "1001",
+                            "objectNonceId": "n1",
+                            "createtime": 1765000001,
+                            "contact": {"username": "v2_demo@finder", "nickname": "示例博主"},
+                            "objectDesc": {
+                                "description": "视频一",
+                                "media": [{"videoPlayLen": 12, "fileSize": 1000, "decodeKey": "k1"}],
+                            },
+                        }
+                    ],
+                    "lastBuffer": "cursor_2",
+                    "continueFlag": 1,
+                }
+            },
+        }
+        page2 = {
+            "code": 0,
+            "data": {
+                "data": {
+                    "object": [
+                        {
+                            "id": "1002",
+                            "objectNonceId": "n2",
+                            "createtime": 1765000002,
+                            "contact": {"username": "v2_demo@finder", "nickname": "示例博主"},
+                            "objectDesc": {
+                                "description": "视频二",
+                                "media": [{"videoPlayLen": 30, "fileSize": 2000, "decodeKey": "k2"}],
+                            },
+                        }
+                    ],
+                    "lastBuffer": "",
+                    "continueFlag": 0,
+                }
+            },
+        }
+        with patch.object(client, "_request", side_effect=[page1, page2]):
+            res = client.fetch_all_author_feeds("v2_demo@finder", limit=0, delay=0)
+        self.assertEqual(res["pages_fetched"], 2)
+        self.assertEqual(res["total"], 2)
+        self.assertEqual([f["id"] for f in res["feeds"]], ["1001", "1002"])
+        self.assertTrue(res["feeds"][0]["has_decode_key"])
+
+    def test_mp_msg_list_parser(self):
+        payload = {
+            "code": 0,
+            "data": {
+                "can_msg_continue": 1,
+                "next_offset": 10,
+                "general_msg_list": json.dumps(
+                    {
+                        "list": [
+                            {
+                                "comm_msg_info": {"datetime": 1765001234},
+                                "app_msg_ext_info": {
+                                    "title": "头条文章",
+                                    "content_url": "http://mp.weixin.qq.com/s?a=1&amp;b=2",
+                                    "multi_app_msg_item_list": [
+                                        {"title": "次条文章", "content_url": "http://mp.weixin.qq.com/s?c=3"}
+                                    ],
+                                },
+                            }
+                        ]
+                    }
+                ),
+            },
+        }
+        arts, next_off, can_cont = _parse_msg_list_payload(payload)
+        self.assertEqual(len(arts), 2)
+        self.assertEqual(arts[0]["url"], "http://mp.weixin.qq.com/s?a=1&b=2")
+        self.assertEqual(arts[1]["title"], "次条文章")
+        self.assertEqual(next_off, 10)
+        self.assertTrue(can_cont)
 
 
 class TestBridgeClientAndCLI(unittest.TestCase):

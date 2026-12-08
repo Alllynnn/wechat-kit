@@ -23,3 +23,9 @@ This repository combines and builds upon the following open-source projects:
      contact directory, media/voice fetch endpoints, and Moments (SNS) bridge
      HTTP contract.
    - License text included in LICENSES/GPL-3.0.txt.
+
+4. ltaoo/wx_channels_download
+   https://github.com/ltaoo/wx_channels_download
+   - Optional local sidecar REST API integration for WeChat Channels (视频号)
+     creator search, full profile feed pagination, encrypted MP4 batch
+     download, and Official Account (MP) historical article listing.

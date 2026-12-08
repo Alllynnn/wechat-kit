@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 import click
 import zstandard
 
+from ..core.channels_client import ChannelsError
 from ..core.contacts import get_contact_names
 from ..output.formatter import output_json, output_text
 
@@ -310,3 +311,177 @@ def finder_download(app, object_id, kind, output_path):
             "path": abs_path,
         }
     )
+
+
+# ---- Online Channels Sidecar Commands (via wx_channels_download API) ----
+
+
+@finder.command("search")
+@click.argument("keyword")
+@click.option("--next-marker", default="", help="下一页游标")
+@click.option("--format", "fmt", type=click.Choice(["json", "text"]), default="json")
+@click.pass_obj
+def finder_search(app, keyword, next_marker, fmt):
+    """按博主名搜索视频号账号（在线，依赖本地 wx_channels_download 服务）。"""
+    try:
+        res = app.channels.search_contacts(keyword, next_marker=next_marker)
+    except ChannelsError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+
+    if fmt == "json":
+        output_json(res)
+    else:
+        contacts = res["contacts"]
+        if not contacts:
+            output_text(f"未搜到匹配「{keyword}」的视频号博主。")
+            return
+        lines = [
+            f"{i}. {c['nickname']} | {c['username']}" + (f" — {c['signature']}" if c["signature"] else "")
+            for i, c in enumerate(contacts, 1)
+        ]
+        output_text("\n".join(lines))
+
+
+def _resolve_finder_author(app, author_or_username: str) -> tuple[str, str]:
+    if author_or_username.endswith("@finder") or author_or_username.startswith("v2_"):
+        return author_or_username, author_or_username
+    res = app.channels.search_contacts(author_or_username)
+    contacts = res["contacts"]
+    if not contacts:
+        raise ChannelsError(f"未搜到名为「{author_or_username}」的视频号博主。")
+    # 优先精确匹配昵称，其次取第一条
+    exact = next((c for c in contacts if c["nickname"].strip().lower() == author_or_username.strip().lower()), None)
+    chosen = exact or contacts[0]
+    return chosen["username"], chosen["nickname"]
+
+
+@finder.command("author")
+@click.argument("author_or_username")
+@click.option("--all", "fetch_all", is_flag=True, help="自动翻页拉取该博主主页下的全部视频")
+@click.option("--limit", "-n", type=int, default=20, help="最多拉取条数（默认 20；传 --all 则忽略上限）")
+@click.option("--max-pages", type=int, default=50, help="最大翻页数（默认 50，防止无限翻页）")
+@click.option("--delay", type=float, default=0.6, help="每页请求间隔秒数（默认 0.6s，防触发限流）")
+@click.option("--download", is_flag=True, help="同时将拉取到的全部视频提交给 wx_channels_download 批量解密下载")
+@click.option("--output-dir", "-o", default="", help="下载保存目录（配合 --download）")
+@click.option("--save-json", default="", help="将博主视频列表元数据保存到指定 JSON 文件")
+@click.option("--format", "fmt", type=click.Choice(["json", "text"]), default="json")
+@click.pass_obj
+def finder_author(
+    app,
+    author_or_username,
+    fetch_all,
+    limit,
+    max_pages,
+    delay,
+    download,
+    output_dir,
+    save_json,
+    fmt,
+):
+    """输入博主名（或 v2_xxx@finder），抓取其主页视频列表并可选一键批量下载解密 MP4。"""
+    import json as _json
+
+    try:
+        username, nickname = _resolve_finder_author(app, author_or_username)
+        effective_limit = 0 if fetch_all else limit
+        data = app.channels.fetch_all_author_feeds(
+            username,
+            limit=effective_limit,
+            max_pages=max_pages,
+            delay=delay,
+        )
+    except ChannelsError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+
+    download_result = None
+    if download and data["raw_objects"]:
+        dl_dir = os.path.abspath(os.path.expanduser(output_dir)) if output_dir else ""
+        if dl_dir:
+            os.makedirs(dl_dir, exist_ok=True)
+        try:
+            download_result = app.channels.create_download_tasks(
+                data["raw_objects"],
+                download_dir=dl_dir,
+                existing_action="skip",
+            )
+        except ChannelsError as exc:
+            click.echo(f"列表已拉取（共 {data['total']} 条），但创建下载任务失败: {exc}", err=True)
+            sys.exit(1)
+
+    summary = {
+        "author": nickname,
+        "username": username,
+        "pages_fetched": data["pages_fetched"],
+        "total": data["total"],
+        "feeds": data["feeds"],
+    }
+    if download_result is not None:
+        summary["download_tasks"] = download_result
+
+    if save_json:
+        abs_json = os.path.abspath(os.path.expanduser(save_json))
+        os.makedirs(os.path.dirname(abs_json), exist_ok=True)
+        with open(abs_json, "w", encoding="utf-8") as f:
+            _json.dump(summary, f, ensure_ascii=False, indent=2)
+        summary["saved_json"] = abs_json
+
+    if fmt == "json":
+        output_json(summary)
+    else:
+        lines = [f"博主: {nickname} ({username}) | 共拉取 {data['total']} 条视频（{data['pages_fetched']} 页）"]
+        for idx, feed in enumerate(data["feeds"], 1):
+            t = _fmt_ts(feed["create_time"])
+            dur = f"{feed['duration_sec']}s" if feed["duration_sec"] else "-"
+            lines.append(
+                f"{idx}. [{t}] ({dur}, 赞={feed['like_count']}, 评={feed['comment_count']}) id={feed['id']} | {feed['description'] or '[无文案]'}"
+            )
+        if download_result is not None:
+            task_ids = (download_result.get("data") or {}).get("ids") or []
+            lines.append(f"\n已提交 {len(task_ids)} 个批量下载任务（运行 `wx finder tasks` 查看进度）。")
+        output_text("\n".join(lines))
+
+
+@finder.command("comments")
+@click.argument("object_id")
+@click.option("--nonce-id", default="", help="视频 objectNonceId")
+@click.option("--next-marker", default="", help="分页游标")
+@click.pass_obj
+def finder_comments(app, object_id, nonce_id, next_marker):
+    """拉取指定视频号视频的评论列表。"""
+    try:
+        resp = app.channels.feed_comments(object_id, nid=nonce_id, next_marker=next_marker)
+    except ChannelsError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    output_json(resp)
+
+
+@finder.command("replays")
+@click.argument("author_or_username")
+@click.option("--next-marker", default="", help="分页游标")
+@click.pass_obj
+def finder_replays(app, author_or_username, next_marker):
+    """拉取指定博主的视频号直播回放列表。"""
+    try:
+        username, _ = _resolve_finder_author(app, author_or_username)
+        resp = app.channels.live_replays(username, next_marker=next_marker)
+    except ChannelsError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    output_json(resp)
+
+
+@finder.command("tasks")
+@click.option("--page", type=int, default=1)
+@click.option("--limit", "-n", type=int, default=20)
+@click.pass_obj
+def finder_tasks(app, page, limit):
+    """查看视频号批量下载任务队列与进度。"""
+    try:
+        resp = app.channels.list_download_tasks(page=page, page_size=limit)
+    except ChannelsError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    output_json(resp)

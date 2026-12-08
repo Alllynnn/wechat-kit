@@ -5,7 +5,8 @@ import json
 import os
 
 from .bridge_client import BridgeClient
-from .config import STATE_DIR, load_bridge_settings, load_config
+from .channels_client import ChannelsClient
+from .config import STATE_DIR, load_bridge_settings, load_channels_settings, load_config
 from .db_cache import DBCache
 from .key_utils import strip_key_metadata
 from .messages import find_msg_db_keys
@@ -20,6 +21,11 @@ class AppContext:
         self.bridge = BridgeClient(
             base_url=self.bridge_settings["bridge_url"],
             token=self.bridge_settings["bridge_token"],
+        )
+        self.channels_settings = load_channels_settings(config_path)
+        self.channels = ChannelsClient(
+            base_url=self.channels_settings["channels_url"],
+            token=self.channels_settings["channels_token"],
         )
 
         self.cfg = dict(self.bridge_settings)
