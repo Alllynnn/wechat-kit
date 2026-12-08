@@ -27,6 +27,7 @@ _BRIDGE_ONLY_COMMANDS = {
     "archive",
     "biz-read",
     "daemon",
+    "astrbot",
 }
 
 
@@ -106,6 +107,7 @@ from .commands.voice_local import voice_local
 
 # ---- 3. 新增实时 Bridge、Channels/MP Sidecar 与归档命令 ----
 from .commands.archive import archive
+from .commands.astrbot import astrbot
 from .commands.bridge import bridge
 from .commands.channels import channels
 from .commands.daemon import daemon
@@ -149,6 +151,7 @@ for _cmd in (
     mp,
     archive,
     daemon,
+    astrbot,
 ):
     cli.add_command(_cmd)
 

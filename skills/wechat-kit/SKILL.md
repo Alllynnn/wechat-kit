@@ -74,6 +74,9 @@ Check health first if a bridge call fails: `wx bridge status`.
   - Inspect & ack pending instructions (for woken AI threads): `wx daemon pending` / `wx daemon ack <id>`
   - Manage allowlist & custom prompt rules: `wx daemon allow-chat "<group_or_filehelper>"` / `wx daemon deny-chat "<id>"` / `wx daemon rule list|add|remove`
   - Lifecycle & diagnostics: `wx daemon init|status|install-agent|start|stop|restart|logs|test-webhook`
+- **AstrBot Companion Bot Reverse-WS Bridge (`wx astrbot`)**:
+  - Bridges `inbox.db` + OneBot HTTP bridge to a local AstrBot `aiocqhttp` Reverse-WS server (`ws://127.0.0.1:6199/ws`) with stable `wxid <-> int` ID mapping, 3s message debounce, strict `allowed_chats` gate, and **PAUSED-by-default** kill-switch.
+  - Manage: `wx astrbot status|pause|resume|allow-chat "<name_or_wxid>" [--allow-self]|deny-chat "<target>"|set-ws|install-agent|logs`
 
 ## Operating Rules
 

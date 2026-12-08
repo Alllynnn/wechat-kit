@@ -107,7 +107,19 @@ wx daemon pending
 wx daemon ack <id>
 ```
 
-### 5. 配置为 AI Agent Skill
+### 5. 接入 AstrBot 陪聊机器人（`wx astrbot` 反向 WS 桥接）
+
+无需抢占单连接 `/ws`，直接把 `inbox.db` 与本地 Bridge 封装为标准 OneBot v11 反向 WebSocket 客户端对接本地 AstrBot（`aiocqhttp`），内置 **默认暂停（PAUSED）**、**严格联系人白名单**、**连发防抖合句** 与 **防自循环保护**：
+
+```bash
+wx astrbot status
+wx astrbot allow-chat "filehelper" --allow-self   # 先在文件传输助手试聊调教
+wx astrbot allow-chat "<联系人备注或群名>"          # 添加目标会话白名单
+wx astrbot resume                                 # 正式开启（热生效，无需重启）
+wx astrbot pause                                  # 一键随时暂停
+```
+
+### 6. 配置为 AI Agent Skill
 
 ```bash
 ln -s "$(pwd)/skills/wechat-kit" ~/.agents/skills/wechat-kit
