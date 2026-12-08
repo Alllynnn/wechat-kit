@@ -11,11 +11,17 @@ from typing import Any, Dict, List, Tuple
 import click
 
 from ..core.inbox_daemon import (
+    DEFAULT_PROACTIVE_CONFIG,
     DEFAULT_STATE_DIR,
+    append_jsonl_bounded,
+    build_daily_proactive_plan,
     ensure_config,
     lane_paths,
     load_json,
+    make_proactive_queue_item,
+    post_webhook,
     read_pending_items,
+    read_processed_cursor,
     save_json_atomic,
 )
 from ..output.formatter import output_json, output_text
@@ -78,13 +84,17 @@ def _ensure_companion_setup(state_dir: Path) -> Tuple[Path, Dict[str, Any], Dict
     if COMPANION_LANE not in lanes or not isinstance(lanes[COMPANION_LANE], dict):
         lanes[COMPANION_LANE] = {
             "webhook_kind": COMPANION_WEBHOOK_KIND,
-            "debounce_secs": 4.0,
+            "debounce_secs": 1.5,
             "fallback_cooldown_secs": 120.0,
+            "proactive": dict(DEFAULT_PROACTIVE_CONFIG),
         }
         dirty = True
     else:
         lanes[COMPANION_LANE].setdefault("webhook_kind", COMPANION_WEBHOOK_KIND)
-        lanes[COMPANION_LANE].setdefault("debounce_secs", 4.0)
+        lanes[COMPANION_LANE].setdefault("debounce_secs", 1.5)
+        if not isinstance(lanes[COMPANION_LANE].get("proactive"), dict):
+            lanes[COMPANION_LANE]["proactive"] = dict(DEFAULT_PROACTIVE_CONFIG)
+            dirty = True
 
     rules: List[Dict[str, Any]] = [r for r in (cfg.get("rules") or []) if isinstance(r, dict)]
     rule = next((r for r in rules if r.get("name") == COMPANION_RULE_NAME), None)
@@ -305,3 +315,148 @@ def comp_memory(ctx, add_note: str | None):
         output_json({"ok": True, "memory_path": str(memory_path), "added": add_note.strip()})
         return
     output_text(memory_path.read_text(encoding="utf-8"))
+
+
+@companion.group("proactive")
+def comp_proactive():
+    """管理陪聊主动性（早安 / 晚安 / 白天随机问候在干嘛，每天自动随机化时间）。"""
+
+
+@comp_proactive.command("status")
+@click.pass_context
+def proactive_status(ctx):
+    """查看主动问候配置与今日随机排期。"""
+    state_dir: Path = ctx.meta["comp_state_dir"]
+    _, cfg, rule, _, _ = _ensure_companion_setup(state_dir)
+    pcfg = dict(DEFAULT_PROACTIVE_CONFIG)
+    pcfg.update(cfg["lanes"][COMPANION_LANE].get("proactive") or {})
+    pstate = load_json(state_dir / "companion-proactive-state.json") or {}
+    output_json(
+        {
+            "companion_mode": "ACTIVE" if rule.get("enabled", False) else "PAUSED",
+            "proactive_enabled": bool(pcfg.get("enabled", False)),
+            "config": pcfg,
+            "today_plan": pstate,
+        }
+    )
+
+
+@comp_proactive.command("enable")
+@click.pass_context
+def proactive_enable(ctx):
+    """开启每日随机早安 / 晚安 / 白天主动问候（仅在 companion 处于 ACTIVE 且白名单非空时触发）。"""
+    state_dir: Path = ctx.meta["comp_state_dir"]
+    cfg_path, cfg, rule, _, _ = _ensure_companion_setup(state_dir)
+    pcfg = dict(DEFAULT_PROACTIVE_CONFIG)
+    pcfg.update(cfg["lanes"][COMPANION_LANE].get("proactive") or {})
+    pcfg["enabled"] = True
+    cfg["lanes"][COMPANION_LANE]["proactive"] = pcfg
+    save_json_atomic(cfg_path, cfg)
+    output_json(
+        {
+            "ok": True,
+            "proactive_enabled": True,
+            "companion_mode": "ACTIVE" if rule.get("enabled", False) else "PAUSED",
+            "config": pcfg,
+        }
+    )
+
+
+@comp_proactive.command("disable")
+@click.pass_context
+def proactive_disable(ctx):
+    """关闭主动问候（保留被动陪聊回复）。"""
+    state_dir: Path = ctx.meta["comp_state_dir"]
+    cfg_path, cfg, _, _, _ = _ensure_companion_setup(state_dir)
+    pcfg = dict(DEFAULT_PROACTIVE_CONFIG)
+    pcfg.update(cfg["lanes"][COMPANION_LANE].get("proactive") or {})
+    pcfg["enabled"] = False
+    cfg["lanes"][COMPANION_LANE]["proactive"] = pcfg
+    save_json_atomic(cfg_path, cfg)
+    output_json({"ok": True, "proactive_enabled": False})
+
+
+@comp_proactive.command("config")
+@click.option("--morning", default=None, help="早安随机时间窗，如 08:15-09:15（传空字符串关闭）")
+@click.option("--goodnight", default=None, help="晚安随机时间窗，如 22:45-23:45（传空字符串关闭）")
+@click.option("--random-window", default=None, help="白天随机问候时间窗，如 11:30-20:30")
+@click.option("--random-count", type=int, default=None, help="白天随机主动问候次数（0~4）")
+@click.option("--min-idle-mins", type=int, default=None, help="随机问候冷场保护（分钟，近期刚聊过则跳过）")
+@click.pass_context
+def proactive_config(ctx, morning, goodnight, random_window, random_count, min_idle_mins):
+    """调整早安/晚安/白天随机问候的时间窗、次数与冷场冷却，并重排今日时间表。"""
+    state_dir: Path = ctx.meta["comp_state_dir"]
+    cfg_path, cfg, _, _, _ = _ensure_companion_setup(state_dir)
+    pcfg = dict(DEFAULT_PROACTIVE_CONFIG)
+    pcfg.update(cfg["lanes"][COMPANION_LANE].get("proactive") or {})
+    if morning is not None:
+        pcfg["morning_window"] = morning.strip()
+    if goodnight is not None:
+        pcfg["goodnight_window"] = goodnight.strip()
+    if random_window is not None:
+        pcfg["random_window"] = random_window.strip()
+    if random_count is not None:
+        pcfg["random_count"] = max(0, min(4, int(random_count)))
+    if min_idle_mins is not None:
+        pcfg["min_idle_mins"] = max(0, int(min_idle_mins))
+    cfg["lanes"][COMPANION_LANE]["proactive"] = pcfg
+    save_json_atomic(cfg_path, cfg)
+    # 清除旧排期，让守护进程按新窗口生成今日随机时间
+    pstate_path = state_dir / "companion-proactive-state.json"
+    if pstate_path.is_file():
+        pstate_path.unlink()
+    output_json({"ok": True, "config": pcfg})
+
+
+@comp_proactive.command("trigger")
+@click.argument("kind", type=click.Choice(["morning", "random_checkin", "goodnight"]))
+@click.option("--chat", "chat_id", default=None, help="指定触发会话（默认取白名单第一个会话）")
+@click.pass_context
+def proactive_trigger(ctx, kind: str, chat_id: str | None):
+    """立即手动触发一次主动问候（用于现场测试早安 / 随机问候 / 晚安效果）。"""
+    state_dir: Path = ctx.meta["comp_state_dir"]
+    _, cfg, rule, _, _ = _ensure_companion_setup(state_dir)
+    chats = [str(c) for c in (rule.get("chats") or []) if str(c).strip()]
+    target = chat_id or (chats[0] if chats else "")
+    if not target:
+        click.echo("请先运行 `wx companion allow-chat <目标>` 或传 --chat。", err=True)
+        sys.exit(1)
+
+    lp = lane_paths(state_dir, COMPANION_LANE, cfg)
+    wcfg = load_json(lp["webhook_config_file"])
+    if not wcfg:
+        click.echo(f"未找到 companion webhook 配置: {lp['webhook_config_file']}", err=True)
+        sys.exit(1)
+
+    push_state_path = state_dir / "lane-push-state.json"
+    push_state = load_json(push_state_path) or {}
+    st = push_state.setdefault(COMPANION_LANE, {})
+    processed_id = read_processed_cursor(lp["processed_cursor_file"])
+    next_id = max(int(st.get("latest_queued_id") or 0), processed_id) + 1
+    item = make_proactive_queue_item(
+        item_id=next_id,
+        lane=COMPANION_LANE,
+        chat_id=target,
+        slot_kind=kind,
+        slot_id=f"manual_{kind}",
+        local_time_str=datetime.now().strftime("%H:%M:%S"),
+    )
+    append_jsonl_bounded(lp["queue_file"], item)
+    st["latest_queued_id"] = next_id
+    st["last_queued_ts"] = 0.0
+    save_json_atomic(push_state_path, push_state)
+
+    payload = {
+        "kind": str(wcfg.get("webhook_kind") or lp["webhook_kind"]),
+        "lane": COMPANION_LANE,
+        "event_id": f"companion-proactive-{kind}-{next_id}",
+        "daemon_ts": datetime.now().isoformat(timespec="seconds"),
+        "processed_id": processed_id,
+        "latest_queued_id": next_id,
+        "reason": f"manual_proactive_{kind}",
+    }
+    ok, status, resp = post_webhook(wcfg, payload)
+    output_json({"ok": ok, "http_status": status, "response": resp, "queued_id": next_id, "chat_id": target, "kind": kind})
+    if not ok:
+        sys.exit(1)
+

@@ -15,7 +15,9 @@ from click.testing import CliRunner
 from wechat_kit.core.inbox_daemon import (
     DEFAULT_CONFIG,
     ack_processed_cursor,
+    build_daily_proactive_plan,
     ensure_config,
+    evaluate_proactive_slots,
     match_inbox_event,
     poll_once,
     read_pending_items,
@@ -395,6 +397,82 @@ class InboxDaemonTests(unittest.TestCase):
             r_split = runner.invoke(cli, ["send", "wxid_friend", "第一句\n第二句", "--split", "--dry-run"])
             self.assertEqual(r_split.exit_code, 0, r_split.output)
             self.assertEqual(json.loads(r_split.output)["chunks"], ["第一句", "第二句"])
+            con.close()
+
+    def test_proactive_daily_plan_cooldown_and_monotonic_queue_ids(self):
+        import random
+        from datetime import datetime, timezone
+
+        plan = build_daily_proactive_plan(
+            {
+                "morning_window": "08:15-09:15",
+                "goodnight_window": "22:45-23:45",
+                "random_window": "11:30-20:30",
+                "random_count": 2,
+            },
+            "2026-12-08",
+            rng=random.Random(42),
+        )
+        self.assertEqual(len(plan["slots"]), 4)
+        kinds = [s["kind"] for s in plan["slots"]]
+        self.assertIn("morning", kinds)
+        self.assertIn("goodnight", kinds)
+        self.assertEqual(kinds.count("random_checkin"), 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / "state"
+            db_path = root / "inbox.db"
+            con = _create_inbox_db(db_path)
+            runner = CliRunner()
+
+            self.assertEqual(runner.invoke(cli, ["companion", "--state-dir", str(state_dir), "init"]).exit_code, 0)
+            self.assertEqual(
+                runner.invoke(cli, ["companion", "--state-dir", str(state_dir), "allow-chat", "wxid_friend"]).exit_code,
+                0,
+            )
+            self.assertEqual(runner.invoke(cli, ["companion", "--state-dir", str(state_dir), "resume"]).exit_code, 0)
+            self.assertEqual(
+                runner.invoke(cli, ["companion", "--state-dir", str(state_dir), "proactive", "enable"]).exit_code, 0
+            )
+            self.assertEqual(
+                runner.invoke(
+                    cli,
+                    [
+                        "companion",
+                        "--state-dir",
+                        str(state_dir),
+                        "proactive",
+                        "config",
+                        "--morning",
+                        "08:30-08:30",
+                        "--goodnight",
+                        "23:00-23:00",
+                        "--random-count",
+                        "0",
+                    ],
+                ).exit_code,
+                0,
+            )
+
+            _, cfg = ensure_config(state_dir)
+            push_state = {}
+            # 2026-12-08 08:31 Asia/Shanghai == 2026-12-08 00:31 UTC
+            morning_ts = datetime(2026, 12, 8, 0, 31, 0, tzinfo=timezone.utc).timestamp()
+            n1 = evaluate_proactive_slots(
+                state_dir=state_dir, db_path=db_path, cfg=cfg, push_state=push_state, now_ts=morning_ts
+            )
+            self.assertEqual(n1, 1)
+            # Re-evaluating 1 minute later must NOT double-fire
+            n2 = evaluate_proactive_slots(
+                state_dir=state_dir, db_path=db_path, cfg=cfg, push_state=push_state, now_ts=morning_ts + 60
+            )
+            self.assertEqual(n2, 0)
+
+            pending = read_pending_items(state_dir, lane="companion", cfg=cfg)
+            self.assertEqual(pending["count"], 1)
+            self.assertEqual(pending["items"][0]["matched_by"], "proactive")
+            self.assertEqual(pending["items"][0]["slot_kind"], "morning")
             con.close()
 
 

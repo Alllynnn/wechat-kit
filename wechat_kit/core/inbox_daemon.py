@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import random
 import re
 import signal
 import sqlite3
@@ -16,6 +17,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 DEFAULT_STATE_DIR = Path(
     os.environ.get("WECHAT_INBOX_DAEMON_DIR") or (Path.home() / ".config" / "wechat-inbox-daemon")
@@ -706,6 +708,248 @@ def fetch_new_inbox_events(db_path: Path, after_id: int, *, limit: int = 200) ->
     return events
 
 
+DEFAULT_PROACTIVE_CONFIG: Dict[str, Any] = {
+    "enabled": False,
+    "timezone": "Asia/Shanghai",
+    "morning_window": "08:15-09:15",
+    "goodnight_window": "22:45-23:45",
+    "random_window": "11:30-20:30",
+    "random_count": 1,
+    "min_idle_mins": 120,
+}
+
+
+def _parse_hhmm_window(spec: str) -> Optional[Tuple[int, int]]:
+    raw = str(spec or "").strip()
+    if "-" not in raw:
+        return None
+    left, right = raw.split("-", 1)
+    try:
+        lh, lm = [int(x) for x in left.strip().split(":", 1)]
+        rh, rm = [int(x) for x in right.strip().split(":", 1)]
+    except ValueError:
+        return None
+    start_m = lh * 60 + lm
+    end_m = rh * 60 + rm
+    if not (0 <= start_m <= end_m < 24 * 60):
+        return None
+    return start_m, end_m
+
+
+def _fmt_hhmm(minute_of_day: int) -> str:
+    h, m = divmod(int(minute_of_day), 60)
+    return f"{h:02d}:{m:02d}"
+
+
+def build_daily_proactive_plan(
+    proactive_cfg: Dict[str, Any],
+    date_str: str,
+    *,
+    rng: Optional[random.Random] = None,
+) -> Dict[str, Any]:
+    """为指定自然日生成随机化主动问候时间表（早安 / 晚安 / 白天随机问候）。"""
+    r = rng if rng is not None else random.Random()
+    slots: List[Dict[str, Any]] = []
+
+    m_win = _parse_hhmm_window(str(proactive_cfg.get("morning_window") or ""))
+    if m_win:
+        m_min = r.randint(m_win[0], m_win[1])
+        slots.append({"slot_id": "morning", "kind": "morning", "minute": m_min, "time": _fmt_hhmm(m_min)})
+
+    g_win = _parse_hhmm_window(str(proactive_cfg.get("goodnight_window") or ""))
+    if g_win:
+        g_min = r.randint(g_win[0], g_win[1])
+        slots.append({"slot_id": "goodnight", "kind": "goodnight", "minute": g_min, "time": _fmt_hhmm(g_min)})
+
+    r_win = _parse_hhmm_window(str(proactive_cfg.get("random_window") or ""))
+    r_cnt = max(0, min(4, int(proactive_cfg.get("random_count") or 0)))
+    if r_win and r_cnt > 0:
+        span = max(1, r_win[1] - r_win[0])
+        seg = span / r_cnt
+        for idx in range(r_cnt):
+            seg_lo = int(r_win[0] + idx * seg)
+            seg_hi = int(min(r_win[1], r_win[0] + (idx + 1) * seg))
+            if seg_hi < seg_lo:
+                seg_hi = seg_lo
+            pick = r.randint(seg_lo, seg_hi)
+            slots.append(
+                {
+                    "slot_id": f"random_{idx + 1}",
+                    "kind": "random_checkin",
+                    "minute": pick,
+                    "time": _fmt_hhmm(pick),
+                }
+            )
+
+    slots.sort(key=lambda s: int(s["minute"]))
+    return {"date": date_str, "slots": slots, "fired_slots": []}
+
+
+def _chat_last_activity_ts(db_path: Path, chat_id: str) -> Optional[float]:
+    if not db_path.is_file() or not chat_id:
+        return None
+    con = _open_ro_inbox_db(db_path)
+    try:
+        row = con.execute(
+            "SELECT observed_at FROM inbox_events WHERE chat_id = ? ORDER BY id DESC LIMIT 1",
+            (chat_id,),
+        ).fetchone()
+        if row and row["observed_at"]:
+            return _parse_iso_ts(str(row["observed_at"]))
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        con.close()
+    return None
+
+
+def make_proactive_queue_item(
+    *,
+    item_id: int,
+    lane: str,
+    chat_id: str,
+    slot_kind: str,
+    slot_id: str,
+    local_time_str: str,
+) -> Dict[str, Any]:
+    hints = {
+        "morning": "主动早安问候（结合时间自然发一句早安，别机械、别重复）",
+        "goodnight": "主动晚安问候（结合时间自然发一句晚安/催早点睡，别说教）",
+        "random_checkin": "白天随机主动问候（自然问一句在干嘛或随口搭句话，轻松简短）",
+    }
+    hint = hints.get(slot_kind, "主动发起自然简短问候")
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    return {
+        "id": int(item_id),
+        "lane": lane,
+        "matched_by": "proactive",
+        "rule_name": f"proactive:{slot_kind}",
+        "slot_id": slot_id,
+        "slot_kind": slot_kind,
+        "matched_prefix": "",
+        "chat_id": chat_id,
+        "chat_name": "文件传输助手" if chat_id == "filehelper" else chat_id,
+        "message_type": "group" if chat_id.endswith("@chatroom") else "private",
+        "user_id": "proactive_scheduler",
+        "sender_nickname": "scheduler",
+        "is_self": False,
+        "message_id": f"proactive-{slot_id}-{item_id}",
+        "event_time": now_iso,
+        "local_time": local_time_str,
+        "observed_at": now_iso,
+        "content": f"[主动问候:{slot_kind}]",
+        "prompt": hint,
+        "instruction": hint,
+        "queued_at": now_iso,
+    }
+
+
+def evaluate_proactive_slots(
+    *,
+    state_dir: Path,
+    db_path: Path,
+    cfg: Dict[str, Any],
+    push_state: Dict[str, Dict[str, Any]],
+    now_ts: float,
+    rng: Optional[random.Random] = None,
+) -> int:
+    """检查 companion 泳道的主动问候计划（早安/晚安/随机问候），到点且满足冷却条件时入队唤醒。"""
+    lane_cfg = ((cfg.get("lanes") or {}).get("companion")) or {}
+    raw_proactive = lane_cfg.get("proactive")
+    if not isinstance(raw_proactive, dict) or not raw_proactive.get("enabled", False):
+        return 0
+
+    # 必须 companion_chat 规则处于开启状态且有白名单会话
+    rules = [r for r in (cfg.get("rules") or []) if isinstance(r, dict)]
+    comp_rule = next((r for r in rules if r.get("name") == "companion_chat"), None)
+    if not comp_rule or not comp_rule.get("enabled", False):
+        return 0
+    chats = [str(c).strip() for c in (comp_rule.get("chats") or []) if str(c).strip()]
+    if not chats:
+        return 0
+
+    proactive_cfg = dict(DEFAULT_PROACTIVE_CONFIG)
+    proactive_cfg.update(raw_proactive)
+    tz_name = str(proactive_cfg.get("timezone") or "Asia/Shanghai")
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = timezone.utc
+    local_dt = datetime.fromtimestamp(now_ts, tz=tz)
+    date_str = local_dt.strftime("%Y-%m-%d")
+    now_min = local_dt.hour * 60 + local_dt.minute
+    local_time_str = local_dt.strftime("%H:%M:%S")
+
+    proactive_state_path = state_dir / "companion-proactive-state.json"
+    pstate = load_json(proactive_state_path)
+    if not pstate or pstate.get("date") != date_str:
+        pstate = build_daily_proactive_plan(proactive_cfg, date_str, rng=rng)
+        # 冷启动当天已经过去超过 20 分钟的槽位自动标记跳过，避免重启补发旧早安
+        for sl in pstate["slots"]:
+            if int(sl["minute"]) < now_min - 20:
+                pstate["fired_slots"].append(sl["slot_id"])
+        save_json_atomic(proactive_state_path, pstate)
+
+    fired = set(pstate.get("fired_slots") or [])
+    min_idle_secs = max(0.0, float(proactive_cfg.get("min_idle_mins") or 0.0) * 60.0)
+    lp = lane_paths(state_dir, "companion", cfg)
+    st = push_state.setdefault("companion", {})
+    queued_now = 0
+    state_changed = False
+
+    for sl in pstate.get("slots") or []:
+        slot_id = str(sl.get("slot_id") or "")
+        slot_kind = str(sl.get("kind") or "random_checkin")
+        target_min = int(sl.get("minute") or 0)
+        if not slot_id or slot_id in fired:
+            continue
+        if now_min < target_min:
+            continue
+        # 超过目标时间 60 分钟仍未发出则放弃该槽位，避免睡醒补发晚安
+        if now_min > target_min + 60:
+            fired.add(slot_id)
+            state_changed = True
+            continue
+
+        for chat_id in chats:
+            # random_checkin 遵守冷场冷却（刚聊过天不打扰）；早安/晚安不受短冷却限制
+            if slot_kind == "random_checkin" and min_idle_secs > 0:
+                last_act = _chat_last_activity_ts(db_path, chat_id)
+                if last_act is not None and (now_ts - last_act) < min_idle_secs:
+                    _log(
+                        f"PROACTIVE_SKIP slot={slot_id} chat={chat_id} "
+                        f"(active {int(now_ts - last_act)}s ago < {int(min_idle_secs)}s)"
+                    )
+                    continue
+
+            next_id = max(
+                int(st.get("latest_queued_id") or 0),
+                read_processed_cursor(lp["processed_cursor_file"]),
+            ) + 1
+            item = make_proactive_queue_item(
+                item_id=next_id,
+                lane="companion",
+                chat_id=chat_id,
+                slot_kind=slot_kind,
+                slot_id=slot_id,
+                local_time_str=local_time_str,
+            )
+            append_jsonl_bounded(lp["queue_file"], item)
+            st["latest_queued_id"] = next_id
+            # 主动问候无需等待防抖，直接允许立刻触发
+            st["last_queued_ts"] = 0.0
+            queued_now += 1
+            _log(f"PROACTIVE_QUEUED id={next_id} slot={slot_id}({slot_kind}) chat={chat_id} at={local_time_str}")
+
+        fired.add(slot_id)
+        state_changed = True
+
+    if state_changed:
+        pstate["fired_slots"] = sorted(fired)
+        save_json_atomic(proactive_state_path, pstate)
+    return queued_now
+
+
 def poll_once(
     *,
     state_dir: Path = DEFAULT_STATE_DIR,
@@ -737,14 +981,18 @@ def poll_once(
             continue
         lane_name = matched["lane"]
         lp = lane_paths(state_dir, lane_name, cfg)
-        append_jsonl_bounded(lp["queue_file"], matched)
         st = push_state.setdefault(lane_name, {})
-        st["latest_queued_id"] = max(int(st.get("latest_queued_id") or 0), ev_id)
+        prev_q = max(int(st.get("latest_queued_id") or 0), read_processed_cursor(lp["processed_cursor_file"]))
+        queue_id = max(ev_id, prev_q + 1)
+        matched["source_inbox_id"] = ev_id
+        matched["id"] = queue_id
+        append_jsonl_bounded(lp["queue_file"], matched)
+        st["latest_queued_id"] = queue_id
         st["last_queued_ts"] = now_ts
         state_dirty = True
         matched_count += 1
         _log(
-            f"QUEUED id={ev_id} lane={lane_name} rule={matched['rule_name']} "
+            f"QUEUED id={queue_id} (inbox={ev_id}) lane={lane_name} rule={matched['rule_name']} "
             f"chat={matched['chat_id']}({matched['chat_name']}) prompt={matched['prompt'][:80]!r}"
         )
 
@@ -753,6 +1001,17 @@ def poll_once(
             cursor_path,
             {"last_id": new_last_id, "updated_at": datetime.now().isoformat(timespec="seconds")},
         )
+
+    proactive_queued = evaluate_proactive_slots(
+        state_dir=state_dir,
+        db_path=db_path,
+        cfg=cfg,
+        push_state=push_state,
+        now_ts=now_ts,
+    )
+    if proactive_queued > 0:
+        state_dirty = True
+
     if state_dirty:
         save_json_atomic(push_state_path, push_state)
 
