@@ -171,13 +171,13 @@ def parse_wechat_article_html(html: str, url: str = "") -> dict:
         [
             r'id=["\']js_name["\'][^>]*>(.*?)</a>',
             r'var\s+nickname\s*=\s*htmlDecode\(["\']([^"\']+)["\']\)',
-            r'nick_name\s*:\s*JsDecode\([\'"]([^\'"]+)[\'"]\)',
+            r'nick_name\s*:\s*(?:JsDecode\()?[\'"]([^\'"]+)[\'"]\)?',
         ]
     )
     author = _first(
         [
             r'<meta\s+name=["\']author["\']\s+content=["\']([^"\']+)["\']',
-            r'author\s*:\s*JsDecode\([\'"]([^\'"]+)[\'"]\)',
+            r'author\s*:\s*(?:JsDecode\()?[\'"]([^\'"]+)[\'"]\)?',
         ]
     )
     digest = _first(
@@ -206,10 +206,17 @@ def parse_wechat_article_html(html: str, url: str = "") -> dict:
         markdown, images = conv.result()
 
     if not markdown:
-        m_cne = re.search(r"content_noencode\s*:\s*JsDecode\('((?:\\.|[^'])*)'\)", html, re.S)
+        m_cne = re.search(
+            r"content_noencode\s*:\s*(?:JsDecode\()?'((?:\\.|[^'])*)'\)?",
+            html,
+            re.S,
+        )
         if m_cne:
             markdown = _unescape_js_decode(m_cne.group(1))
-        for pic_m in re.finditer(r"cdn_url\s*:\s*JsDecode\('(https?://[^']+)'\)", html):
+        for pic_m in re.finditer(
+            r"cdn_url\s*:\s*(?:JsDecode\()?'(https?://[^']+)'\)?",
+            html,
+        ):
             u = _unescape_js_decode(pic_m.group(1))
             if u not in images:
                 images.append(u)

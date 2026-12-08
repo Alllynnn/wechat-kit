@@ -92,6 +92,20 @@ class TestParsers(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             parse_wechat_article_html("<html>环境异常，请完成验证 wappoc_appmsgcaptcha</html>")
 
+        # Picture-note (小绿书) format without JsDecode wrapper
+        pic_html = """
+        <html><head><meta property="og:title" content="图文测试"></head><body>
+        <script>
+          nick_name: '测试号',
+          content_noencode: '第一行\\x0a\\x0a第二行',
+          cdn_url: 'https://mmbiz.qpic.cn/pic1.jpg',
+        </script></body></html>
+        """
+        pic_art = parse_wechat_article_html(pic_html, url="https://mp.weixin.qq.com/s/pic")
+        self.assertEqual(pic_art["account_name"], "测试号")
+        self.assertIn("第二行", pic_art["content_markdown"])
+        self.assertEqual(pic_art["image_count"], 1)
+
     def test_parse_finder_feed_xml(self):
         xml = """
         <msg><appmsg><finderFeed>
