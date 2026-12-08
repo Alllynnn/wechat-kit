@@ -310,6 +310,9 @@ def match_inbox_event(
             continue
 
         rule_prefixes = [str(p) for p in (rule.get("prefixes") or []) if str(p).strip()]
+        rule_exclude_prefixes = [str(p) for p in (rule.get("exclude_prefixes") or []) if str(p).strip()]
+        if rule_exclude_prefixes and _strip_matching_prefix(content, rule_exclude_prefixes) is not None:
+            continue
         rule_keywords = [str(k) for k in (rule.get("keywords") or []) if str(k).strip()]
         rule_regex = str(rule.get("regex") or "").strip()
 

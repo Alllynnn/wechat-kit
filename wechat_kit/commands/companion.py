@@ -99,6 +99,7 @@ def _ensure_companion_setup(state_dir: Path) -> Tuple[Path, Dict[str, Any], Dict
             "ignore_self": True,
             "allow_self_chats": [],
             "prefixes": [],
+            "exclude_prefixes": ["#ai", "/ai", "@ai", "ai:", "ai："],
             "keywords": [],
             "regex": "",
             "prompt_template": "{content}",
