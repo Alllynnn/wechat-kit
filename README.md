@@ -79,9 +79,35 @@ wx init
 `runtime/scripts/group-message-listener.js` 连接 `ws://127.0.0.1:58080/ws`：
 - 自动通过 `get_contact_directory` 补全 `group_name` 与发送者备注/昵称；
 - 内存环形缓存最近 4096 条消息，捕获微信撤回系统消息（`msg_type=10002` / `revokemsg`）并写入 `recalls.jsonl`；
-- 按天归档为 `YYYY-MM-DD.jsonl`（默认保留 7 天，权限 `0600`）。
+- 按天归档为 `YYYY-MM-DD.jsonl`（默认保留 7 天，权限 `0600`）；
+- 同时将全量消息（含 `filehelper`、私聊与群聊的本人指令）写入本地 SQLite `runtime/inbox.db`（WAL 模式），供 AI 触发守护进程消费。
 
-### 4. 配置为 AI Agent Skill
+### 4. 微信触发本地 AI（`wx daemon` + Webhook 唤醒）
+
+支持在微信（例如「文件传输助手 `filehelper`」或白名单专属群）发送 `#ai <提示词>` 或命中自定义规则，触发本地 AI 执行并回传结果（内置历史回放 180s 保护、AI 自发消息指纹防循环、3-游标零竞态合并唤醒与 HMAC-SHA256 签名）：
+
+```bash
+# 初始化 ~/.config/wechat-inbox-daemon/config.json（默认仅允许 filehelper 自己发出的 #ai 指令）
+wx daemon init
+
+# 添加专属群聊到 AI 触发白名单（支持群名自动解析）
+wx daemon allow-chat "我的AI助手群"
+
+# 添加自定义提示词规则（支持前缀 / 关键词 / 正则 / 多泳道）
+wx daemon rule add --name "daily_summary" --prefix "#总结" \
+  --prompt "请结合本地微信记录完成：{prompt}"
+
+# 安装并启动 macOS LaunchAgent 常驻守护进程
+wx daemon install-agent
+wx daemon status
+wx daemon test-webhook
+
+# 供被唤醒的 AI 线程读取待处理指令并确认游标
+wx daemon pending
+wx daemon ack <id>
+```
+
+### 5. 配置为 AI Agent Skill
 
 ```bash
 ln -s "$(pwd)/skills/wechat-kit" ~/.agents/skills/wechat-kit

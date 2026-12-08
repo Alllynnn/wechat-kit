@@ -12,9 +12,13 @@ const {
   applyContactDirectoryPayload,
   createRecentMessageCache,
   extractRecallEvent,
+  insertInboxEvent,
   isMatchingProbe,
   normalizeGroupEvent,
+  normalizeInboxEvent,
+  openInboxDb,
   pruneArchives,
+  pruneInboxEvents,
   readArchiveRecords,
   summarizeParts,
 } = require("./group-message-listener");
@@ -204,4 +208,79 @@ test("prunes only archives older than the retention window", (context) => {
   assert.deepEqual(removed, [path.join(directory, "2026-07-22.jsonl")]);
   assert.equal(fs.existsSync(path.join(directory, "2026-07-23.jsonl")), true);
   assert.equal(fs.existsSync(path.join(directory, "recalls.jsonl")), true);
+});
+
+test("normalizes self-sent filehelper command for inbox.db", () => {
+  const rec = normalizeInboxEvent(
+    {
+      post_type: "message",
+      message_type: "private",
+      self_id: "wxid_owner",
+      from_wxid: "wxid_owner",
+      to_wxid: "filehelper",
+      user_id: "wxid_owner",
+      is_self: true,
+      message_id: "1001",
+      msg_type: 1,
+      time: Date.parse("2026-12-08T10:00:00.000Z"),
+      sender: { user_id: "wxid_owner", nickname: "Owner" },
+      message: [{ type: "text", data: { text: "#ai 帮我总结今天群聊" } }],
+    },
+    new Date("2026-12-08T10:00:01.000Z"),
+    new Map(),
+  );
+
+  assert.ok(rec);
+  assert.equal(rec.is_self, true);
+  assert.equal(rec.chat_id, "filehelper");
+  assert.equal(rec.chat_name, "文件传输助手");
+  assert.equal(rec.content, "#ai 帮我总结今天群聊");
+  assert.equal(rec.message_type, "private");
+});
+
+test("normalizes self-sent group command and deduplicates in SQLite inbox.db", (context) => {
+  const dir = new Map([["ai@chatroom", "我的AI助手群"]]);
+  const rec = normalizeInboxEvent(
+    {
+      post_type: "message",
+      message_type: "group",
+      self_id: "wxid_owner",
+      from_wxid: "wxid_owner",
+      to_wxid: "ai@chatroom",
+      group_id: "ai@chatroom",
+      user_id: "wxid_owner",
+      is_self: true,
+      message_id: "2002",
+      msg_type: 1,
+      time: Date.parse("2026-12-08T10:05:00.000Z"),
+      message: [{ type: "text", data: { text: "#ai 明天上午10点提醒我开会" } }],
+    },
+    new Date("2026-12-08T10:05:01.000Z"),
+    dir,
+  );
+  assert.equal(rec.chat_id, "ai@chatroom");
+  assert.equal(rec.chat_name, "我的AI助手群");
+  assert.equal(rec.is_self, true);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "inbox-db-test-"));
+  context.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const dbPath = path.join(tmp, "inbox.db");
+  const db = openInboxDb(dbPath);
+  assert.ok(db, "node:sqlite should be available");
+  context.after(() => db.close());
+
+  const id1 = insertInboxEvent(db, rec);
+  const id2 = insertInboxEvent(db, rec);
+  assert.equal(id1, 1);
+  assert.equal(id2, null, "duplicate message_id + chat_id + event_time must be ignored");
+
+  const rec2 = { ...rec, message_id: "2003", content: "#ai 第二条" };
+  const id3 = insertInboxEvent(db, rec2);
+  assert.ok(id3 > id1);
+
+  const removed = pruneInboxEvents(db, 1);
+  assert.equal(removed, 1);
+  const rows = db.prepare("SELECT id, content FROM inbox_events ORDER BY id ASC").all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, id3);
 });

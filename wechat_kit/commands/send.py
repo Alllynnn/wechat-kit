@@ -9,6 +9,7 @@ import sys
 import click
 
 from ..core.bridge_client import BridgeError
+from ..core.inbox_daemon import record_ai_sent
 from ..output.formatter import output_json, output_text
 
 
@@ -63,6 +64,12 @@ def send(app, target, text, chat_type, at_targets, dry_run, fmt):
     except BridgeError as exc:
         click.echo(str(exc), err=True)
         sys.exit(1)
+
+    sent_msg_id = ""
+    if isinstance(resp, dict):
+        data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+        sent_msg_id = str(data.get("message_id") or data.get("msg_id") or "")
+    record_ai_sent(target_id, text, message_id=sent_msg_id, only_if_initialized=True)
 
     result = {
         "ok": True,

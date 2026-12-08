@@ -69,6 +69,11 @@ Check health first if a bridge call fails: `wx bridge status`.
 - **Bridge lifecycle & switches**:
   - `wx bridge status|start|stop|restart|logs`
   - `wx bridge toggle --sns-enable true|false --sns-write true|false --voice-send true|false --pat-send true|false`
+- **WeChat -> Local AI Webhook Daemon (`wx daemon`)**:
+  - Single-WS listener writes all inbound/self messages (including `filehelper`) into SQLite `runtime/inbox.db` (WAL mode); `wx daemon run` watches `inbox.db`, matches `#ai` / `/ai` / `@ai` or custom rules, and fires HMAC-SHA256 signed Webhooks with 3-cursor coalescing.
+  - Inspect & ack pending instructions (for woken AI threads): `wx daemon pending` / `wx daemon ack <id>`
+  - Manage allowlist & custom prompt rules: `wx daemon allow-chat "<group_or_filehelper>"` / `wx daemon deny-chat "<id>"` / `wx daemon rule list|add|remove`
+  - Lifecycle & diagnostics: `wx daemon init|status|install-agent|start|stop|restart|logs|test-webhook`
 
 ## Operating Rules
 

@@ -26,6 +26,7 @@ _BRIDGE_ONLY_COMMANDS = {
     "sns",
     "archive",
     "biz-read",
+    "daemon",
 }
 
 
@@ -107,6 +108,7 @@ from .commands.voice_local import voice_local
 from .commands.archive import archive
 from .commands.bridge import bridge
 from .commands.channels import channels
+from .commands.daemon import daemon
 from .commands.media import fetch_image, fetch_voice, voice_status
 from .commands.mp import mp
 from .commands.send import pat, send, send_file, send_image, send_video, send_voice
@@ -146,6 +148,7 @@ for _cmd in (
     channels,
     mp,
     archive,
+    daemon,
 ):
     cli.add_command(_cmd)
 

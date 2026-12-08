@@ -13,6 +13,9 @@ const DEFAULT_PROBE_ENDPOINT = `http://${DEFAULT_HOST}/test_ws`;
 const DEFAULT_ARCHIVE_DIR =
   process.env.WECHAT_KIT_ARCHIVE_DIR ||
   path.join(os.homedir(), "Documents", "mac", "wechat_chatter", "runtime", "group-messages");
+const DEFAULT_INBOX_DB =
+  process.env.WECHAT_KIT_INBOX_DB ||
+  path.join(path.dirname(DEFAULT_ARCHIVE_DIR), "inbox.db");
 
 const TIME_ZONE = "Asia/Shanghai";
 const RECONNECT_DELAY_MS = 2_000;
@@ -21,6 +24,7 @@ const PROBE_TIMEOUT_MS = 2_000;
 const DIRECTORY_REFRESH_MS = 10 * 60 * 1_000;
 const RETENTION_DAYS = 7;
 const RECENT_CACHE_LIMIT = 4096;
+const INBOX_RETENTION_ROWS = 10_000;
 
 const TYPE_LABELS = {
   image: "[图片]",
@@ -124,6 +128,188 @@ function normalizeGroupEvent(event, observedAt = new Date(), directory = null) {
   }
 
   return record;
+}
+
+function normalizeInboxEvent(event, observedAt = new Date(), directory = null) {
+  if (!event || typeof event !== "object") return null;
+  if (event.post_type !== "message") return null;
+
+  const msgType = Number(event.msg_type || 0);
+  if (msgType === 10002) return null;
+
+  const sender =
+    event.sender && typeof event.sender === "object"
+      ? event.sender
+      : Object.create(null);
+  const eventDate = Number.isFinite(Number(event.time))
+    ? new Date(Number(event.time))
+    : observedAt;
+
+  const selfId = String(event.self_id || "");
+  const fromWxid = String(event.from_wxid || "");
+  const toWxid = String(event.to_wxid || "");
+  const groupId = String(event.group_id || "");
+  const userId = String(event.user_id || event.sender_wxid || sender.user_id || fromWxid || "");
+
+  let isSelf = false;
+  if (typeof event.is_self === "boolean") {
+    isSelf = event.is_self;
+  } else if (selfId) {
+    isSelf = fromWxid === selfId || userId === selfId;
+  }
+
+  const isGroup = event.message_type === "group" || Boolean(groupId);
+  let chatId = "";
+  if (isGroup) {
+    chatId = groupId || (toWxid.endsWith("@chatroom") ? toWxid : fromWxid);
+  } else if (event.target_id) {
+    chatId = String(event.target_id);
+  } else if (isSelf && toWxid) {
+    chatId = toWxid;
+  } else {
+    chatId = fromWxid || userId || toWxid;
+  }
+
+  if (!chatId) return null;
+
+  const rawNick = String(sender.nickname || "");
+  const senderNickname = resolveDisplayName(userId, rawNick, directory);
+  let chatName = "";
+  if (chatId === "filehelper") {
+    chatName = resolveDisplayName("filehelper", "文件传输助手", directory);
+  } else if (isGroup) {
+    chatName = resolveDisplayName(chatId, String(event.group_name || ""), directory);
+  } else {
+    chatName = resolveDisplayName(chatId, isSelf ? "" : rawNick, directory);
+  }
+
+  const messageTypes = Array.isArray(event.message)
+    ? event.message.map((part) => String(part?.type || "unknown"))
+    : [];
+  const summarized = summarizeParts(event.message);
+  const content = summarized || String(event.show_content || "");
+  const mentions = Array.isArray(event.mentions)
+    ? event.mentions.map((item) => String(item)).filter(Boolean)
+    : [];
+  const messageId = String(event.message_id || "");
+
+  return {
+    observed_at: observedAt.toISOString(),
+    event_time: eventDate.toISOString(),
+    local_time: localTime(eventDate),
+    message_id: messageId,
+    message_type: isGroup ? "group" : "private",
+    msg_type: msgType,
+    chat_id: chatId,
+    chat_name: chatName,
+    from_wxid: fromWxid,
+    to_wxid: toWxid,
+    user_id: userId,
+    sender_nickname: senderNickname,
+    is_self: isSelf,
+    mentions,
+    content,
+    message_types: messageTypes,
+  };
+}
+
+function openInboxDb(dbPath = DEFAULT_INBOX_DB) {
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = require("node:sqlite"));
+  } catch (error) {
+    process.stderr.write(
+      `${new Date().toISOString()} node:sqlite unavailable (${error.message}); inbox.db disabled\n`,
+    );
+    return null;
+  }
+
+  const dir = path.dirname(dbPath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(dbPath);
+  try {
+    fs.chmodSync(dbPath, 0o600);
+  } catch {
+    // ignore chmod race before first write
+  }
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS inbox_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      dedupe_key TEXT UNIQUE,
+      observed_at TEXT NOT NULL,
+      event_time TEXT NOT NULL,
+      local_time TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      message_type TEXT NOT NULL,
+      msg_type INTEGER NOT NULL DEFAULT 0,
+      chat_id TEXT NOT NULL,
+      chat_name TEXT NOT NULL DEFAULT '',
+      from_wxid TEXT NOT NULL DEFAULT '',
+      to_wxid TEXT NOT NULL DEFAULT '',
+      user_id TEXT NOT NULL DEFAULT '',
+      sender_nickname TEXT NOT NULL DEFAULT '',
+      is_self INTEGER NOT NULL DEFAULT 0,
+      mentions_json TEXT NOT NULL DEFAULT '[]',
+      content TEXT NOT NULL DEFAULT '',
+      message_types_json TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX IF NOT EXISTS idx_inbox_events_chat_id ON inbox_events(chat_id, id);
+    CREATE INDEX IF NOT EXISTS idx_inbox_events_observed_at ON inbox_events(observed_at);
+  `);
+  try {
+    fs.chmodSync(dbPath, 0o600);
+  } catch {
+    // ignore
+  }
+  return db;
+}
+
+function insertInboxEvent(db, record) {
+  if (!db || !record) return null;
+  const dedupeKey = record.message_id
+    ? `${record.message_id}|${record.chat_id}|${record.event_time}`
+    : null;
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO inbox_events (
+      dedupe_key, observed_at, event_time, local_time, message_id, message_type,
+      msg_type, chat_id, chat_name, from_wxid, to_wxid, user_id, sender_nickname,
+      is_self, mentions_json, content, message_types_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const info = stmt.run(
+    dedupeKey,
+    record.observed_at,
+    record.event_time,
+    record.local_time,
+    record.message_id,
+    record.message_type,
+    record.msg_type,
+    record.chat_id,
+    record.chat_name || "",
+    record.from_wxid || "",
+    record.to_wxid || "",
+    record.user_id || "",
+    record.sender_nickname || "",
+    record.is_self ? 1 : 0,
+    JSON.stringify(record.mentions || []),
+    record.content || "",
+    JSON.stringify(record.message_types || []),
+  );
+  if (!info || Number(info.changes) === 0) return null;
+  return Number(info.lastInsertRowid);
+}
+
+function pruneInboxEvents(db, maxRows = INBOX_RETENTION_ROWS) {
+  if (!db || !Number.isFinite(maxRows) || maxRows <= 0) return 0;
+  const info = db
+    .prepare(
+      `DELETE FROM inbox_events WHERE id NOT IN (SELECT id FROM inbox_events ORDER BY id DESC LIMIT ?)`,
+    )
+    .run(Math.floor(maxRows));
+  return Number(info?.changes || 0);
 }
 
 function extractRecallEvent(event, recentMessages, observedAt = new Date(), directory = null) {
@@ -348,9 +534,18 @@ function startListener({
   endpoint = DEFAULT_ENDPOINT,
   probeEndpoint = DEFAULT_PROBE_ENDPOINT,
   archiveDir = DEFAULT_ARCHIVE_DIR,
+  inboxDbPath = DEFAULT_INBOX_DB,
 } = {}) {
   const contactDirectory = new Map();
   const recentCache = createRecentMessageCache();
+  let inboxDb = null;
+  try {
+    inboxDb = openInboxDb(inboxDbPath);
+  } catch (error) {
+    process.stderr.write(
+      `${new Date().toISOString()} inbox.db init failed (${error.message}); continuing without inbox.db\n`,
+    );
+  }
 
   let websocket;
   let reconnectTimer;
@@ -437,6 +632,7 @@ function startListener({
     websocket.addEventListener("open", () => {
       try {
         pruneArchives(archiveDir);
+        if (inboxDb) pruneInboxEvents(inboxDb);
       } catch (error) {
         process.stderr.write(
           `${new Date().toISOString()} archive cleanup failed: ${error.message}\n`,
@@ -488,10 +684,25 @@ function startListener({
       }
 
       // 2. Cache recent messages (group & private) for anti-recall lookup
+      const observedAt = new Date();
       recentCache.remember(event, contactDirectory);
 
+      // 2b. Persist all messages (including filehelper/private/self) to inbox.db for AI daemon
+      if (inboxDb) {
+        try {
+          const inboxRecord = normalizeInboxEvent(event, observedAt, contactDirectory);
+          if (inboxRecord) {
+            insertInboxEvent(inboxDb, inboxRecord);
+          }
+        } catch (error) {
+          process.stderr.write(
+            `${new Date().toISOString()} inbox.db write failed: ${error.message}\n`,
+          );
+        }
+      }
+
       // 3. Archive group messages
-      const record = normalizeGroupEvent(event, new Date(), contactDirectory);
+      const record = normalizeGroupEvent(event, observedAt, contactDirectory);
       if (!record) return;
 
       try {
@@ -531,6 +742,14 @@ function startListener({
     clearTimers();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     if (websocket && websocket.readyState < WebSocket.CLOSING) websocket.close();
+    if (inboxDb) {
+      try {
+        inboxDb.close();
+      } catch {
+        // ignore close error
+      }
+      inboxDb = null;
+    }
     setTimeout(() => process.exit(0), 50);
   };
 
@@ -557,10 +776,14 @@ module.exports = {
   applyContactDirectoryPayload,
   createRecentMessageCache,
   extractRecallEvent,
+  insertInboxEvent,
   isMatchingProbe,
   localDate,
   normalizeGroupEvent,
+  normalizeInboxEvent,
+  openInboxDb,
   pruneArchives,
+  pruneInboxEvents,
   readArchiveRecords,
   showArchive,
   summarizeParts,
