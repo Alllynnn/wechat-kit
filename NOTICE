@@ -1,0 +1,25 @@
+wechat-kit
+Copyright (c) 2026 Alllynnn
+
+This project is licensed under the GNU General Public License v3.0 (GPL-3.0).
+See LICENSE for the full license text.
+
+This repository combines and builds upon the following open-source projects:
+
+1. huohuoer/wechat-cli (Apache License 2.0)
+   https://github.com/huohuoer/wechat-cli
+   - Local SQLCipher 4 on-the-fly database decryption, WAL replay, key scanner,
+     and core query commands (sessions, unread, new-messages, history, search,
+     contacts, members, favorites, stats, export, init).
+   - License text included in LICENSES/Apache-2.0.txt.
+
+2. yincongcyincong/wechat_chatter (GNU General Public License v3.0)
+   https://github.com/yincongcyincong/wechat_chatter
+   - Original macOS WeChat 4.x Frida hook and OneBot HTTP/WebSocket bridge.
+
+3. Gusion1017/WeChat-ChatBot-Mac (GNU General Public License v3.0)
+   https://github.com/Gusion1017/WeChat-ChatBot-Mac
+   - macOS WeChat 4.2.x hook layout (v4_1_15 / 4.2.1.9), R3 send channel,
+     contact directory, media/voice fetch endpoints, and Moments (SNS) bridge
+     HTTP contract.
+   - License text included in LICENSES/GPL-3.0.txt.

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wechat-kit"
+version = "0.1.0"
+description = "Unified macOS WeChat toolkit: local SQLCipher queries + live OneBot/Frida bridge, Moments (SNS), media fetch, anti-recall listener, and AI agent skill."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.1,<9",
+    "pycryptodome>=3.19,<4",
+    "zstandard>=0.22,<1",
+]
+
+[project.scripts]
+wx = "wechat_kit.main:cli"
+wechat-cli = "wechat_kit.main:cli"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["wechat_kit*"]
+
+[tool.setuptools.package-data]
+wechat_kit = ["bin/*"]

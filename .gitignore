@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.DS_Store
+
+# Never commit local keys, configs, logs, or downloaded WeChat binaries
+all_keys.json
+config.json
+*.db
+*.db-wal
+*.db-shm
+*.dmg
+*.zip
+*.tar.gz
+*.jsonl
+*.log
+runtime/logs/
+runtime/group-messages/
+runtime/downloads/
+runtime/backups/
