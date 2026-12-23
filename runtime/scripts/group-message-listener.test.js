@@ -11,6 +11,7 @@ const {
   appendRecord,
   applyContactDirectoryPayload,
   createRecentMessageCache,
+  extractAppMsgSummary,
   extractRecallEvent,
   insertInboxEvent,
   isMatchingProbe,
@@ -21,6 +22,7 @@ const {
   pruneInboxEvents,
   readArchiveRecords,
   summarizeParts,
+  summarizeRecordItems,
 } = require("./group-message-listener");
 
 test("ignores private messages", () => {
@@ -291,4 +293,70 @@ test("normalizes self-sent group command and deduplicates in SQLite inbox.db", (
   const rows = db.prepare("SELECT id, content FROM inbox_events ORDER BY id ASC").all();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].id, id3);
+});
+
+test("extractAppMsgSummary parses quote (57), merged forward (19), file (6), link (5), miniapp (33), finder (51)", () => {
+  // 57: quote reply referencing plain text
+  const quoteXml = `<msg><appmsg><title>好的收到</title><type>57</type><refermsg><type>1</type><displayname>Alice</displayname><content>下午三点开会</content></refermsg></appmsg></msg>`;
+  assert.equal(extractAppMsgSummary(quoteXml), '[引用 Alice: "下午三点开会"] 好的收到');
+
+  // 57: quote reply referencing image
+  const quoteImgXml = `<msg><appmsg><title>这张图不错</title><type>57</type><refermsg><type>3</type><displayname>Bob</displayname><content></content></refermsg></appmsg></msg>`;
+  assert.equal(extractAppMsgSummary(quoteImgXml), '[引用 Bob: "[图片]"] 这张图不错');
+
+  // 19: merged forward chat record with >6 items
+  const itemsXml = Array.from({ length: 7 }, (_, i) =>
+    `<dataitem datatype="1"><sourcename>成员${i + 1}</sourcename><datadesc>消息${i + 1}</datadesc></dataitem>`,
+  ).join("");
+  const escapedRecord = `&lt;recordinfo&gt;${itemsXml.replace(/</g, "&lt;").replace(/>/g, "&gt;")}&lt;/recordinfo&gt;`;
+  const fwdXml = `<msg><appmsg><title>项目讨论记录</title><type>19</type><recorditem>${escapedRecord}</recorditem></appmsg></msg>`;
+  const fwdSummary = extractAppMsgSummary(fwdXml);
+  assert.match(fwdSummary, /^\[合并转发: 项目讨论记录 \| 成员1: 消息1 \| .*…共7条\]$/);
+  assert.match(summarizeRecordItems(escapedRecord), /成员6: 消息6 …共7条$/);
+
+  // 6: file with size
+  const fileXml = `<msg><appmsg><title>方案.pdf</title><type>6</type><appattach><totallen>204800</totallen></appattach></appmsg></msg>`;
+  assert.equal(extractAppMsgSummary(fileXml), "[文件: 方案.pdf (200.0KB)]");
+
+  // 5: link / OA article
+  const linkXml = `<msg><appmsg><title>架构设计指南</title><des>核心要点总结</des><type>5</type><url>https://example.com/article</url></appmsg></msg>`;
+  assert.equal(
+    extractAppMsgSummary(linkXml),
+    "[链接: 架构设计指南] 核心要点总结 https://example.com/article",
+  );
+
+  // 33: mini-program card
+  const miniXml = `<msg><appmsg><title>在线文档</title><type>33</type><sourcedisplayname>协作工具</sourcedisplayname></appmsg></msg>`;
+  assert.equal(extractAppMsgSummary(miniXml), "[小程序: 协作工具 - 在线文档]");
+
+  // 51: finder / channels share
+  const finderXml = `<msg><appmsg><type>51</type><finderFeed><nickname>技术频道</nickname><desc>新品演示</desc></finderFeed></appmsg></msg>`;
+  assert.equal(extractAppMsgSummary(finderXml), "[视频号: 技术频道 - 新品演示]");
+});
+
+test("summarizeParts and normalizeInboxEvent enrich file segments and raw_message XML", () => {
+  assert.equal(
+    summarizeParts([{ type: "file", data: { name: "report.xlsx", size: 1536 } }]),
+    "[文件: report.xlsx (1.5KB)]",
+  );
+
+  const rec = normalizeInboxEvent(
+    {
+      post_type: "message",
+      message_type: "group",
+      group_id: "demo@chatroom",
+      user_id: "wxid_alice",
+      message_id: "3001",
+      msg_type: 49,
+      time: Date.parse("2026-12-10T08:00:00.000Z"),
+      sender: { user_id: "wxid_alice", nickname: "Alice" },
+      message: [{ type: "file", data: {} }],
+      raw_message:
+        "<msg><appmsg><title>需求清单.docx</title><type>6</type><appattach><totallen>1048576</totallen></appattach></appmsg></msg>",
+    },
+    new Date("2026-12-10T08:00:01.000Z"),
+    new Map([["demo@chatroom", "项目群"]]),
+  );
+  assert.ok(rec);
+  assert.equal(rec.content, "[文件: 需求清单.docx (1.0MB)]");
 });

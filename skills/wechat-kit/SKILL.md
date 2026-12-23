@@ -54,13 +54,17 @@ Check health first if a bridge call fails: `wx bridge status`.
 
 - **Send messages & media** (auto-resolves remark/nickname/group name via `contact.db`; **ALWAYS confirm with the user before sending**):
   - `wx send "<target>" "<text>" [--at "<member>"] [--dry-run]`
-  - `wx send-image "<target>" <path_or_url> [--dry-run]`
-  - `wx send-file "<target>" <path_or_url> [--dry-run]`
-  - `wx send-video "<target>" <path_or_url> [--dry-run]`
-  - `wx send-voice "<target>" <16k.wav_or_pcm> --duration-ms 3000`
-  - `wx pat "<target>" [--member "<group_member>"] [--dry-run]`
-- **Fetch inbound media**:
-  - `wx fetch-image <message_id>` / `wx fetch-voice <message_id>` / `wx voice-status`
+  - `wx reply "<target>" <message_id> "<text>" [--dry-run]`（R3 底层无头引用回复 `sendappmsg type=57`，锁屏可用，自动从 `inbox.db` 补全被引用消息元数据）
+  - `wx revoke "<target>" <message_id> [--dry-run]`（R3 底层无头撤回 `revokemsg 0x252`，锁屏可用，仅支持 2 分钟内本人消息）
+  - `wx send-file "<target>" <path_or_url> [--mode auto|bridge|gui] [--caption "<附言>"] [--dry-run]`（4.2.1.9 已打通 R3 底层无头协议 `uploadappattach`+`sendappmsg`，锁屏直发且自动保留原文件名/后缀）
+  - `wx send-image "<target>" <path_or_url> [--mode auto|bridge|gui] [--caption "<附言>"] [--dry-run]`（4.2.1.9 已打通 R3 底层无头传图 `CdnManager`+`uploadmsgimg`，锁屏直发）
+  - `wx send-video "<target>" <path_or_url> [--mode auto|bridge|gui] [--caption "<附言>"] [--dry-run]`（4.2.1.9 已打通 R3 底层无头传视频 `uploadvideo 0x95`，锁屏直发，失败自动降级桌面通道）
+  - `wx send-voice "<target>" <audio_file> [--duration-ms 0] [--dry-run]`（自动将 MP3/M4A/WAV/AIFF/SILK/PCM 转为 16kHz 单声道 PCM 并自动计算时长，R3 底层无头 `uploadvoice 0x7f` 锁屏直发）
+  - `wx pat "<target>" [--member "<group_member>"] [--dry-run]`（R3 底层无头拍一拍 `sendpat 0x351`，支持冷启动无 seed 兜底）
+- **Receive / Fetch inbound files, media & offline Voice ASR**:
+  - `wx fetch-file [--message-id <msg_id>] [--chat "<name_or_id>"] [--query "<kw>"] [--ext pdf] [--kind file|image|video|voice|all] [--out-dir /tmp/wx-media]`
+  - `wx transcribe-voice <message_id_or_audio_path> [--language zh]`（离线 SILK v3 / WAV / MP3 -> `faster-whisper-large-v3-turbo` 语音转文字，零云端 API 依赖）
+  - `wx fetch-image <message_id>` / `wx fetch-voice <message_id>` / `wx media-status` / `wx voice-status`
 - **Live Moments (SNS)** (requires `snsEnable=true`; writes also require `snsWrite=true`):
   - `wx sns status|timeline|sync|detail|media|post|comment|like`
 - **Live group archive & anti-recall**:
@@ -70,9 +74,9 @@ Check health first if a bridge call fails: `wx bridge status`.
   - `wx bridge status|start|stop|restart|logs`
   - `wx bridge toggle --sns-enable true|false --sns-write true|false --voice-send true|false --pat-send true|false`
 - **WeChat -> Local AI Webhook Daemon (`wx daemon`)**:
-  - Single-WS listener writes all inbound/self messages (including `filehelper`) into SQLite `runtime/inbox.db` (WAL mode); `wx daemon run` watches `inbox.db`, matches `#ai` / `/ai` / `@ai` or custom rules, and fires HMAC-SHA256 signed Webhooks with 3-cursor coalescing.
+  - Single-WS listener writes all inbound/self messages (including `filehelper`, plus full structured parsing for quote/reply, merged forwarded chat records, links/OA articles, and mini-program cards) into SQLite `runtime/inbox.db` (WAL mode); `wx daemon run` watches `inbox.db`, automatically fetches inbound images & transcribes inbound voices offline, applies smart-fallback gate filtering on 503, supports in-WeChat owner control commands (`ai 加白名单/移出白名单/静音/取消静音/暂停监听/恢复监听/监听状态`), and fires HMAC-SHA256 signed Webhooks with 3-cursor coalescing.
   - Inspect & ack pending instructions (for woken AI threads): `wx daemon pending` / `wx daemon ack <id>`
-  - Manage allowlist & custom prompt rules: `wx daemon allow-chat "<group_or_filehelper>"` / `wx daemon deny-chat "<id>"` / `wx daemon rule list|add|remove`
+  - Manage allowlist, mute list & custom prompt rules: `wx daemon allow-chat "<target>"` / `wx daemon deny-chat "<id>"` / `wx daemon auto-reply --add|--remove "<target>"` / `wx daemon mute-chat "<target>"` / `wx daemon unmute-chat "<target>"` / `wx daemon rule list|add|remove`
   - Lifecycle & diagnostics: `wx daemon init|status|install-agent|start|stop|restart|logs|test-webhook`
 - **AstrBot Companion Bot Reverse-WS Bridge (`wx astrbot`)**:
   - Bridges `inbox.db` + OneBot HTTP bridge to a local AstrBot `aiocqhttp` Reverse-WS server (`ws://127.0.0.1:6199/ws`) with stable `wxid <-> int` ID mapping, 3s message debounce, strict `allowed_chats` gate, and **PAUSED-by-default** kill-switch.

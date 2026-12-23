@@ -18,6 +18,8 @@ _BRIDGE_ONLY_COMMANDS = {
     "mp",
     "finder",
     "send",
+    "reply",
+    "revoke",
     "send-voice",
     "send-image",
     "send-file",
@@ -25,6 +27,8 @@ _BRIDGE_ONLY_COMMANDS = {
     "pat",
     "fetch-image",
     "fetch-voice",
+    "transcribe-voice",
+    "media-status",
     "voice-status",
     "sns",
     "archive",
@@ -117,10 +121,10 @@ from .commands.channels import channels
 from .commands.companion import companion
 from .commands.daemon import daemon
 from .commands.doctor import doctor
-from .commands.media import fetch_image, fetch_voice, voice_status
+from .commands.media import fetch_file, fetch_image, fetch_voice, media_status, transcribe_voice, voice_status
 from .commands.mp import mp
 from .commands.protocol import protocol
-from .commands.send import pat, send, send_file, send_image, send_video, send_voice
+from .commands.send import pat, reply, revoke, send, send_file, send_image, send_video, send_voice
 from .commands.setup_bridge import setup_bridge
 from .commands.sns import sns
 
@@ -145,13 +149,18 @@ for _cmd in (
     sns_local,
     solitaire,
     send,
+    reply,
+    revoke,
     send_image,
     send_file,
     send_video,
     send_voice,
     pat,
+    fetch_file,
     fetch_image,
     fetch_voice,
+    transcribe_voice,
+    media_status,
     voice_status,
     sns,
     bridge,

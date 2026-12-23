@@ -475,6 +475,388 @@ class InboxDaemonTests(unittest.TestCase):
             self.assertEqual(pending["items"][0]["slot_kind"], "morning")
             con.close()
 
+    def test_owner_fage_ai_summon_and_casual_mention_guard(self):
+        cfg = dict(DEFAULT_CONFIG)
+        cfg["allowed_chats"] = ["*"]
+        cfg["prefixes"] = ["发个 ai", "发个ai", "发给 ai", "发给ai", "#ai", "/ai", "@ai", "ai:", "ai：", "ai"]
+        base = {
+            "id": 50,
+            "observed_at": "2026-12-13T00:10:02Z",
+            "event_time": "2026-12-13T00:10:00Z",
+            "local_time": "08:10:00",
+            "message_id": "m-fage-1",
+            "message_type": "group",
+            "chat_id": "12345@chatroom",
+            "chat_name": "项目沟通群",
+            "user_id": "wxid_owner",
+            "sender_nickname": "Owner",
+            "is_self": True,
+        }
+        # Various natural "发个 AI" forms across any chat
+        for text, expected_prompt in [
+            ("发个 AI 帮我查下项目进度", "帮我查下项目进度"),
+            ("发个AI，把昨天会议纪要整理一下", "把昨天会议纪要整理一下"),
+            ("发个AI帮我记个待办", "帮我记个待办"),
+            ("发给 AI 总结一下这个群", "总结一下这个群"),
+            ("ai 帮我看看服务器状态", "帮我看看服务器状态"),
+            ("ai帮我查一下今天日程", "帮我查一下今天日程"),
+            ("ai的帮我总结一下", "的帮我总结一下"),
+            ("ai 的 查下服务状态", "的 查下服务状态"),
+            ("@张三\u2005ai 帮我回复一下他", "帮我回复一下他"),
+        ]:
+            m = match_inbox_event({**base, "content": text}, cfg)
+            self.assertIsNotNone(m, f"expected match for {text!r}")
+            self.assertEqual(m["matched_by"], "owner_ai_summon")
+            self.assertEqual(m["prompt"], expected_prompt)
+            self.assertTrue(m["auto_reply_allowed"])
+
+        # Casual mentions must NOT trigger
+        for casual in [
+            "ai写的太像机器人了",
+            "ai 好像不太对劲",
+            "ai 太强了",
+            "Open AI 刚发了新模型",
+            "#airpods 耳机",
+            "airpod 到货了",
+            "ai.com 域名很贵",
+            "ai-agent 架构不错",
+        ]:
+            self.assertIsNone(match_inbox_event({**base, "content": casual}, cfg), f"unexpected match for {casual!r}")
+
+    def test_inbound_listen_private_and_group_mentions_with_safety_boundaries(self):
+        cfg = dict(DEFAULT_CONFIG)
+        cfg["allowed_chats"] = ["*"]
+        cfg["inbound_listen"] = {
+            "enabled": True,
+            "lane": "default",
+            "listen_private": True,
+            "listen_group_mentions": True,
+            "owner_wxid": "wxid_owner_demo",
+            "mention_names": ["Owner", "owner", "王五"],
+            "always_watch_chats": [],
+            "ignore_chats": ["ignored@chatroom"],
+            "auto_reply_chats": ["vip_group@chatroom"],
+            "decision_gate": {"enabled": True, "fail_open": True},
+        }
+        base = {
+            "id": 60,
+            "observed_at": "2026-12-13T00:20:02Z",
+            "event_time": "2026-12-13T00:20:00Z",
+            "local_time": "08:20:00",
+            "message_id": "m-in-1",
+            "is_self": False,
+        }
+
+        # 1. System / official accounts are skipped
+        self.assertIsNone(
+            match_inbox_event(
+                {**base, "message_type": "private", "chat_id": "gh_12345", "content": "你有新的账单通知"},
+                cfg,
+                inbound_gate_fn=lambda _ev, _gc: (True, "llm", "ok"),
+            )
+        )
+        # 2. Pure emoji / short ack skipped before LLM
+        self.assertIsNone(
+            match_inbox_event(
+                {**base, "message_type": "private", "chat_id": "wxid_friend1", "content": "收到"},
+                cfg,
+                inbound_gate_fn=lambda _ev, _gc: (True, "llm", "should_not_call"),
+            )
+        )
+        self.assertIsNone(
+            match_inbox_event(
+                {**base, "message_type": "private", "chat_id": "wxid_friend1", "content": "[动画表情]"},
+                cfg,
+                inbound_gate_fn=lambda _ev, _gc: (True, "llm", "should_not_call"),
+            )
+        )
+        # 3. Private message passes LLM gate -> auto_reply_allowed=False by default
+        m_priv = match_inbox_event(
+            {**base, "message_type": "private", "chat_id": "wxid_friend1", "chat_name": "张三", "content": "明天下午两点方便对一下方案吗？"},
+            cfg,
+            inbound_gate_fn=lambda _ev, _gc: (True, "llm", "约会议时间"),
+        )
+        self.assertIsNotNone(m_priv)
+        self.assertEqual(m_priv["matched_by"], "wechat_inbound_private")
+        self.assertFalse(m_priv["auto_reply_allowed"])
+        self.assertEqual(m_priv["gate_layer"], "llm")
+
+        # 4. Private message rejected by LLM gate
+        self.assertIsNone(
+            match_inbox_event(
+                {**base, "message_type": "private", "chat_id": "wxid_friend1", "content": "哈哈哈笑死我了"},
+                cfg,
+                inbound_gate_fn=lambda _ev, _gc: (False, "llm", "闲聊"),
+            )
+        )
+
+        # 5. Group chat without @owner is skipped
+        self.assertIsNone(
+            match_inbox_event(
+                {**base, "message_type": "group", "chat_id": "normal@chatroom", "content": "大家中午吃什么", "mentions": []},
+                cfg,
+            )
+        )
+        # 6. Group chat with @Owner triggers (auto_reply_allowed=False for normal group, True for auto_reply_chats)
+        m_grp = match_inbox_event(
+            {**base, "message_type": "group", "chat_id": "normal@chatroom", "content": "@Owner 这个接口文档发我一下", "mentions": []},
+            cfg,
+        )
+        self.assertIsNotNone(m_grp)
+        self.assertEqual(m_grp["matched_by"], "wechat_inbound_group_mention")
+        self.assertFalse(m_grp["auto_reply_allowed"])
+
+        m_vip = match_inbox_event(
+            {
+                **base,
+                "message_type": "group",
+                "chat_id": "vip_group@chatroom",
+                "content": "帮忙看下报错",
+                "mentions": [{"wxid": "wxid_owner_demo"}],
+            },
+            cfg,
+        )
+        self.assertIsNotNone(m_vip)
+        self.assertTrue(m_vip["auto_reply_allowed"])
+
+    def test_inbound_gate_503_smart_heuristic_fallback(self):
+        import urllib.error
+        from unittest import mock
+        from wechat_kit.core.inbox_daemon import _llm_gate_wechat_inbound
+
+        gate_cfg = {
+            "enabled": True,
+            "api_key": "test-key",
+            "base_url": "https://example.invalid/v1",
+            "model": "gemini-decision-1",
+            "fail_open": True,
+            "smart_fallback": True,
+            "retry_delay_secs": 0.0,
+        }
+        err_503 = urllib.error.HTTPError(
+            "https://example.invalid/v1/chat/completions", 503, "Service Unavailable", {}, None
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=err_503):
+            # Casual short private chatter should be filtered instead of spamming master control
+            for casual in ("回家路上了", "我去", "刚吃完饭", "到家啦"):
+                ok, layer, reason = _llm_gate_wechat_inbound(
+                    {"chat_id": "wxid_friend_demo", "chat_name": "好友A", "content": casual, "message_type": "private"},
+                    gate_cfg,
+                )
+                self.assertFalse(ok, f"expected casual filtered for {casual!r}")
+                self.assertEqual(layer, "fallback_heuristic")
+                self.assertIn("casual_filtered", reason)
+
+            # Questions, work requests, and media should pass even during 503 outage
+            for important in (
+                {"content": "明天几点开会？", "msg_type": 1},
+                {"content": "帮我看一下这份报告", "msg_type": 1},
+                {"content": "[语音]", "msg_type": 34, "message_types": ["voice"]},
+                {"content": "[图片]", "msg_type": 3, "message_types": ["image"]},
+                {"content": "[引用 张三: \"进度\"] 我发你了", "msg_type": 49},
+            ):
+                ok, layer, _ = _llm_gate_wechat_inbound(
+                    {"chat_id": "wxid_colleague", "chat_name": "同事", "message_type": "private", **important},
+                    gate_cfg,
+                )
+                self.assertTrue(ok, f"expected important passed for {important!r}")
+                self.assertEqual(layer, "fallback_heuristic")
+
+    def test_owner_control_commands_and_cli_mute(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / "state"
+            db_path = root / "inbox.db"
+            con = _create_inbox_db(db_path)
+
+            cfg_path, cfg = ensure_config(state_dir)
+            cfg["allowed_chats"] = ["*"]
+            cfg["prefixes"] = ["发个 ai", "#ai", "ai"]
+            cfg["enrich_contact_names"] = False
+            cfg["inbound_listen"] = {
+                "enabled": True,
+                "lane": "default",
+                "listen_private": True,
+                "listen_group_mentions": True,
+                "owner_wxid": "wxid_owner",
+                "mention_names": ["Owner"],
+                "always_watch_chats": [],
+                "ignore_chats": [],
+                "auto_reply_chats": [],
+            }
+            save_json_atomic(cfg_path, cfg)
+
+            posted = []
+            replied = []
+
+            def fake_poster(wcfg, payload):
+                posted.append(payload)
+                return True, 200, "ok"
+
+            def fake_replier(chat_id, text):
+                replied.append((chat_id, text))
+                return True
+
+            # Cold start
+            poll_once(state_dir=state_dir, db_path=db_path, now=3000.0, poster=fake_poster, control_replier=fake_replier)
+
+            # 1. Owner says `ai 加白名单` in a group -> adds group to auto_reply_chats without waking webhook
+            _insert_row(con, message_id="c1", chat_id="2009@chatroom", chat_name="测试群", is_self=1, content="ai 加白名单")
+            _insert_row(con, message_id="c2", chat_id="filehelper", chat_name="文件传输助手", is_self=1, content="ai 静音 好友A")
+            _insert_row(con, message_id="c3", chat_id="filehelper", chat_name="文件传输助手", is_self=1, content="ai 监听状态")
+            _insert_row(con, message_id="c4", chat_id="filehelper", chat_name="文件传输助手", is_self=1, content="ai 暂停监听")
+            res = poll_once(
+                state_dir=state_dir, db_path=db_path, now=3005.0, poster=fake_poster, control_replier=fake_replier
+            )
+            self.assertEqual(res["controlled"], 4)
+            self.assertEqual(res["matched"], 0)
+            self.assertEqual(len(posted), 0)
+            self.assertEqual(len(replied), 4)
+            self.assertIn("白名单", replied[0][1])
+            self.assertIn("静音", replied[1][1])
+            self.assertIn("微信监听状态：开启", replied[2][1])
+            self.assertIn("已暂停", replied[3][1])
+
+            _, updated = ensure_config(state_dir)
+            self.assertIn("2009@chatroom", updated["inbound_listen"]["auto_reply_chats"])
+            self.assertIn("好友A", updated["inbound_listen"]["ignore_chats"])
+            self.assertFalse(updated["inbound_listen"]["enabled"])
+
+            # 2. CLI commands mute-chat / unmute-chat / auto-reply
+            runner = CliRunner()
+            r_m = runner.invoke(cli, ["daemon", "--state-dir", str(state_dir), "--db-path", str(db_path), "mute-chat", "wxid_noisy"])
+            self.assertEqual(r_m.exit_code, 0, r_m.output)
+            self.assertIn("wxid_noisy", json.loads(r_m.output)["ignore_chats"])
+
+            r_u = runner.invoke(cli, ["daemon", "--state-dir", str(state_dir), "--db-path", str(db_path), "unmute-chat", "wxid_noisy"])
+            self.assertEqual(r_u.exit_code, 0, r_u.output)
+            self.assertNotIn("wxid_noisy", json.loads(r_u.output)["ignore_chats"])
+
+            r_ar = runner.invoke(
+                cli, ["daemon", "--state-dir", str(state_dir), "--db-path", str(db_path), "auto-reply", "2009@chatroom", "--off"]
+            )
+            self.assertEqual(r_ar.exit_code, 0, r_ar.output)
+            self.assertNotIn("2009@chatroom", json.loads(r_ar.output)["auto_reply_chats"])
+            con.close()
+
+    def test_auto_fetch_image_and_auto_transcribe_voice_enrichment(self):
+        from unittest import mock
+        from wechat_kit.core.inbox_daemon import enrich_matched_item_media
+
+        class FakeBridge:
+            def fetch_image(self, message_id):
+                return {"ok": True, "data": {"path": f"/tmp/img_{message_id}.jpg"}}
+
+        cfg = {"auto_enrich_media": True, "inbound_listen": {"auto_fetch_images": True, "auto_transcribe_voice": True}}
+
+        # 1. Image auto-fetch
+        m_img = {"message_id": "img100", "content": "[图片]", "prompt": "[图片]", "instruction": "[图片]", "message_types": ["image"]}
+        ev_img = {"message_id": "img100", "msg_type": 3, "content": "[图片]", "message_types": ["image"]}
+        out_img = enrich_matched_item_media(m_img, ev_img, cfg, bridge_client=FakeBridge())
+        self.assertEqual(out_img["local_media_path"], "/tmp/img_img100.jpg")
+        self.assertIn("/tmp/img_img100.jpg", out_img["prompt"])
+
+        # 2. Voice auto-transcribe
+        m_v = {"message_id": "v200", "content": "[语音]", "prompt": "[语音]", "instruction": "[语音]", "message_types": ["voice"]}
+        ev_v = {"message_id": "v200", "msg_type": 34, "content": "[语音]", "message_types": ["voice"]}
+        with mock.patch(
+            "wechat_kit.core.voice_transcribe.transcribe_wechat_voice_message",
+            return_value={"ok": True, "path": "/tmp/v200.aud", "text": "明天上午十点开会"},
+        ):
+            out_v = enrich_matched_item_media(m_v, ev_v, cfg, bridge_client=FakeBridge())
+        self.assertEqual(out_v["voice_transcript"], "明天上午十点开会")
+        self.assertEqual(out_v["local_media_path"], "/tmp/v200.aud")
+        self.assertIn("[语音转文字]: 明天上午十点开会", out_v["prompt"])
+
+
+    def test_notify_non_whitelist_disabled_blocks_reminders_but_keeps_whitelist_and_owner_summon(self):
+        cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+        cfg["allowed_chats"] = ["*"]
+        cfg["prefixes"] = ["#ai", "ai"]
+        cfg["inbound_listen"] = {
+            "enabled": True,
+            "notify_non_whitelist": False,
+            "lane": "default",
+            "listen_private": True,
+            "listen_group_mentions": True,
+            "owner_wxid": "wxid_owner",
+            "mention_names": ["Owner"],
+            "always_watch_chats": [],
+            "ignore_chats": [],
+            "auto_reply_chats": ["vip_group@chatroom", "wxid_vip_friend"],
+            "decision_gate": {"enabled": True},
+        }
+        gate_calls = []
+
+        def fake_gate(ev, gate_cfg):
+            gate_calls.append(ev["id"])
+            return True, "llm", "substantive"
+
+        # 1. Non-whitelist private message -> silently dropped, gate NOT called
+        ev_priv = {
+            "id": 901,
+            "chat_id": "wxid_friend_demo",
+            "chat_name": "好友A",
+            "message_type": "private",
+            "user_id": "wxid_friend_demo",
+            "sender_nickname": "好友A",
+            "is_self": False,
+            "message_id": "m901",
+            "content": "等我看看时间",
+            "event_time": "2026-12-16T02:40:20.000Z",
+            "observed_at": "2026-12-16T02:40:21.000Z",
+        }
+        self.assertIsNone(match_inbox_event(ev_priv, cfg, inbound_gate_fn=fake_gate))
+        self.assertEqual(gate_calls, [])
+
+        # 2. Non-whitelist group @Owner -> silently dropped
+        ev_grp = dict(ev_priv, id=902, chat_id="normal@chatroom", chat_name="普通群", message_type="group", content="@Owner 帮看下")
+        self.assertIsNone(match_inbox_event(ev_grp, cfg, inbound_gate_fn=fake_gate))
+
+        # 3. Whitelist private chat -> still matched with auto_reply_allowed=True
+        ev_wl_priv = dict(ev_priv, id=903, chat_id="wxid_vip_friend", chat_name="重要联系人", content="帮我查下天气")
+        m_wl_priv = match_inbox_event(ev_wl_priv, cfg, inbound_gate_fn=fake_gate)
+        self.assertIsNotNone(m_wl_priv)
+        self.assertTrue(m_wl_priv["auto_reply_allowed"])
+        self.assertEqual(gate_calls, [903])
+
+        # 4. Whitelist group @Owner -> still matched with auto_reply_allowed=True
+        ev_wl_grp = dict(ev_priv, id=904, chat_id="vip_group@chatroom", chat_name="项目交流群", message_type="group", content="@Owner 晚上看什么")
+        m_wl_grp = match_inbox_event(ev_wl_grp, cfg, inbound_gate_fn=fake_gate)
+        self.assertIsNotNone(m_wl_grp)
+        self.assertTrue(m_wl_grp["auto_reply_allowed"])
+
+        # 5. Owner active AI summon in any chat -> still matched
+        ev_self = dict(ev_priv, id=905, is_self=True, content="ai 帮我查下日程")
+        m_self = match_inbox_event(ev_self, cfg, inbound_gate_fn=fake_gate)
+        self.assertIsNotNone(m_self)
+        self.assertEqual(m_self["matched_by"], "owner_ai_summon")
+
+        # 6. Owner control commands toggle notify_non_whitelist
+        from wechat_kit.core.inbox_daemon import execute_owner_control_command
+        with tempfile.TemporaryDirectory() as td:
+            state_dir = Path(td)
+            cfg_copy = json.loads(json.dumps(cfg))
+            cfg_copy["inbound_listen"]["notify_non_whitelist"] = True
+            replies = []
+            res_off = execute_owner_control_command(
+                dict(ev_self, id=906, content="ai 关闭提醒"),
+                state_dir,
+                cfg_copy,
+                replier=lambda cid, txt: replies.append((cid, txt)) or True,
+            )
+            self.assertIsNotNone(res_off)
+            self.assertEqual(res_off["action"], "disable_notify")
+            self.assertFalse(cfg_copy["inbound_listen"]["notify_non_whitelist"])
+            res_on = execute_owner_control_command(
+                dict(ev_self, id=907, content="ai 开启提醒"),
+                state_dir,
+                cfg_copy,
+                replier=lambda cid, txt: replies.append((cid, txt)) or True,
+            )
+            self.assertIsNotNone(res_on)
+            self.assertEqual(res_on["action"], "enable_notify")
+            self.assertTrue(cfg_copy["inbound_listen"]["notify_non_whitelist"])
 
 if __name__ == "__main__":
     unittest.main()

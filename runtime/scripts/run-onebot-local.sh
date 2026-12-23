@@ -76,13 +76,20 @@ while true; do
       previous_pid="$(<"$attached_pid_file")"
     fi
 
+    # Frida splits the target image's memory map while attached. Re-injecting
+    # into the same WeChat PID is unsafe, so wait for a fresh WeChat process.
     if [[ "$previous_pid" == "$wechat_pid" ]]; then
       sleep 5
       continue
     fi
 
-    if ! lsof -p "$wechat_pid" 2>/dev/null |
-      awk '/\/db_storage\/message\// { found = 1 } END { exit !found }'; then
+    # Wait until login has opened the account message database, then allow the
+    # remaining WeChat initialization work to settle before injecting hooks.
+    db_path="$(
+      (lsof -p "$wechat_pid" 2>/dev/null || true) |
+        awk '/\/db_storage\/message\// && p == "" { p = $NF } END { if (p != "") print p }'
+    )"
+    if [[ -z "$db_path" ]]; then
       sleep 5
       continue
     fi
@@ -92,10 +99,15 @@ while true; do
       continue
     fi
 
+    account_dir="${db_path%/db_storage/message/*}"
+    image_path="${WECHAT_KIT_IMAGE_PATH:-${account_dir}/temp/bridge_media/}"
+    mkdir -p "$image_path"
+
     print -r -- "$wechat_pid" > "$attached_pid_file"
     exec "$onebot_bin" \
       -wechat_pid="$wechat_pid" \
       -wechat_conf="$wechat_conf" \
+      -image_path="$image_path" \
       -receive_host="${WECHAT_KIT_BRIDGE_HOST:-127.0.0.1:58080}" \
       -conn_type="websocket" \
       -token="${WECHAT_KIT_TOKEN:-${ONEBOT_TOKEN:-MuseBot}}" \

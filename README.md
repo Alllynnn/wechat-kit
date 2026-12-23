@@ -94,11 +94,12 @@ wx init
 |---|---|
 | `wx bridge status \| start \| stop \| restart \| logs` | 查看与管理 WeChat-Chatter、Bridge 和 LaunchAgent |
 | `wx bridge toggle --sns-enable true --sns-write false --pat-send false` | 切换 `4_2_1_9_mac.json` 中的发送 / 朋友圈 / 语音 / 拍一拍开关 |
-| `wx send "<昵称/群名/wxid>" "<文本>" [--at "<成员>"] [--dry-run]` | 发送文本消息（自动用通讯录解析目标） |
+| `wx send "<昵称/群名/wxid>" "<文本>" [--at "<成员>"] [--dry-run]` | 发送文本消息（自动用通讯录解析目标，群 `@` 优先群昵称/微信昵称） |
+| `wx reply "<目标>" <message_id> "<文本>" [--dry-run]` | 无头引用回复指定消息（`sendappmsg type=57`，锁屏可用） |
+| `wx revoke "<目标>" <message_id> [--dry-run]` | 无头撤回 2 分钟内本人消息（`revokemsg 0x252`，锁屏可用） |
 | `wx send-image` / `wx send-file` / `wx send-video` / `wx send-voice` / `wx pat` | 发送图片、文件、视频、原生语音与拍一拍 |
-| `wx fetch-image <message_id>` | 下载并解密入站聊天图片 |
-| `wx fetch-voice <message_id>` | 下载入站聊天语音 |
-| `wx voice-status` | 查看语音通道状态 |
+| `wx fetch-file` / `wx fetch-image` / `wx fetch-voice` / `wx transcribe-voice` | 统一拉取入站文件/图片/语音，并支持本地离线语音转文字 |
+| `wx media-status` / `wx voice-status` | 查看收发媒体与语音通道诊断状态 |
 | `wx sns status \| timeline \| sync \| detail \| media` | 实时朋友圈读取与配图自动解密 |
 | `wx sns post \| comment \| like` | 朋友圈发布、评论回复、点赞（需 `snsWrite=true`） |
 | `wx archive [--date YYYY-MM-DD] [--recalls] [--group "<群>"]` | 查看实时群聊归档与防撤回记录 |
@@ -135,6 +136,8 @@ wx daemon test-webhook
 wx daemon pending
 wx daemon ack <id>
 ```
+
+> 脱敏配置模板见 [runtime/config/inbox-daemon.example.json](runtime/config/inbox-daemon.example.json)；如需将 `wechat-kit` 作为独立外部渠道（`kind: "jsonl_queue"`）挂载到 `Alllynnn/lark-doppel`，请参阅 [docs/lark-doppel-integration.md](docs/lark-doppel-integration.md)。
 
 ### 5. 接入 AstrBot 陪聊机器人（`wx astrbot` 反向 WS 桥接）
 

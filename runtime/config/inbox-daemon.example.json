@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "enabled": true,
+  "require_self": true,
+  "allowed_chats": [
+    "filehelper"
+  ],
+  "prefixes": [
+    "#ai",
+    "/ai",
+    "@ai",
+    "ai:",
+    "ai："
+  ],
+  "ai_reply_prefixes": [
+    "[AI]",
+    "🤖"
+  ],
+  "max_message_age_secs": 180,
+  "fallback_cooldown_secs": 120,
+  "webhook_kind": "wechat_inbox_events",
+  "auto_enrich_media": true,
+  "enrich_contact_names": true,
+  "inbound_listen": {
+    "enabled": true,
+    "lane": "default",
+    "listen_private": true,
+    "listen_group_mentions": true,
+    "notify_non_whitelist": true,
+    "owner_wxid": "wxid_your_account_id",
+    "mention_names": [
+      "YourDisplayName"
+    ],
+    "always_watch_chats": [],
+    "ignore_chats": [
+      "10000000000@chatroom"
+    ],
+    "auto_reply_chats": [
+      "20000000000@chatroom"
+    ],
+    "auto_fetch_images": true,
+    "auto_transcribe_voice": true,
+    "decision_gate": {
+      "enabled": true,
+      "env_file": "~/.config/wechat-inbox-daemon/.gate.env",
+      "base_url": "https://api.example.com/v1",
+      "model": "gpt-4o-mini",
+      "timeout_secs": 12,
+      "fail_open": true,
+      "smart_fallback": true,
+      "retry_delay_secs": 0.6
+    }
+  },
+  "rules": [
+    {
+      "name": "daily_summary_example",
+      "enabled": false,
+      "chats": [
+        "filehelper"
+      ],
+      "senders": [],
+      "require_self": true,
+      "prefixes": [
+        "#总结"
+      ],
+      "keywords": [],
+      "regex": "",
+      "prompt_template": "请结合最近微信记录完成：{prompt}",
+      "lane": "default",
+      "auto_reply_allowed": true
+    }
+  ],
+  "lanes": {
+    "default": {
+      "queue_file": "~/.config/wechat-inbox-daemon/inbox-queue.jsonl",
+      "processed_cursor_file": "~/.config/wechat-inbox-daemon/processed_cursor.json",
+      "webhook_config_file": "~/.config/wechat-inbox-daemon/webhook.json",
+      "webhook_kind": "wechat_inbox_events",
+      "debounce_secs": 0,
+      "fallback_cooldown_secs": 120
+    }
+  }
+}

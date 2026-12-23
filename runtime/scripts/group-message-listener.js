@@ -57,6 +57,143 @@ function localTime(date) {
   }).format(date);
 }
 
+function formatBytesCompact(n) {
+  const bytes = Number(n || 0);
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+function unescapeXmlEntities(str) {
+  return String(str || "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&amp;/g, "&");
+}
+
+function extractXmlTag(xml, tag) {
+  if (!xml) return "";
+  const re = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([\\s\\S]*?))<\\/${tag}>`, "i");
+  const m = String(xml).match(re);
+  if (!m) return "";
+  if (m[1] !== undefined) return String(m[1]).trim();
+  return unescapeXmlEntities(m[2]).trim();
+}
+
+function truncateInline(text, maxLen = 100) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen)}…`;
+}
+
+function summarizeRecordItems(recordXml) {
+  const xml = unescapeXmlEntities(recordXml || "");
+  if (!xml) return "";
+  const items = [];
+  const re = /<dataitem\b[^>]*>([\s\S]*?)<\/dataitem>/gi;
+  let m;
+  let total = 0;
+  while ((m = re.exec(xml)) !== null) {
+    total++;
+    if (items.length >= 6) continue;
+    const block = m[1];
+    const who = extractXmlTag(block, "sourcename") || "成员";
+    const desc = extractXmlTag(block, "datadesc") || extractXmlTag(block, "datatitle");
+    const dtype = Number(extractXmlTag(block, "datatype") || 1);
+    let body = truncateInline(desc, 60);
+    if (!body) {
+      if (dtype === 2) body = "[图片]";
+      else if (dtype === 3) body = "[语音]";
+      else if (dtype === 4) body = "[视频]";
+      else if (dtype === 8) body = "[文件]";
+      else body = "[消息]";
+    }
+    items.push(`${who}: ${body}`);
+  }
+  if (!total) return "";
+  const suffix = total > items.length ? ` …共${total}条` : ` (共${total}条)`;
+  return `${items.join(" | ")}${suffix}`;
+}
+
+function extractAppMsgSummary(rawXml, depth = 0) {
+  const xml = String(rawXml || "");
+  if (!xml || !xml.includes("<appmsg") || depth > 2) return "";
+  const appType = Number(extractXmlTag(xml, "type") || 0);
+  const title = extractXmlTag(xml, "title");
+
+  // 57: 引用回复（<refermsg>）
+  if (appType === 57) {
+    const referBlockMatch = xml.match(/<refermsg>([\s\S]*?)<\/refermsg>/i);
+    const referBlock = referBlockMatch ? referBlockMatch[1] : "";
+    const refName = extractXmlTag(referBlock, "displayname") || "消息";
+    const refType = Number(extractXmlTag(referBlock, "type") || 1);
+    const refRaw = extractXmlTag(referBlock, "content");
+    let refSummary = "";
+    if (refType === 3) refSummary = "[图片]";
+    else if (refType === 34) refSummary = "[语音]";
+    else if (refType === 43) refSummary = "[视频]";
+    else if (refType === 47) refSummary = "[动画表情]";
+    else if (refRaw && refRaw.includes("<appmsg")) {
+      refSummary = extractAppMsgSummary(refRaw, depth + 1) || "[富文本消息]";
+    } else {
+      refSummary = truncateInline(refRaw, 80) || "[原消息]";
+    }
+    const replyText = title || "";
+    return `[引用 ${refName}: "${refSummary}"] ${replyText}`.trim();
+  }
+
+  // 19: 合并转发聊天记录
+  if (appType === 19) {
+    const recItem = extractXmlTag(xml, "recorditem");
+    const detail = summarizeRecordItems(recItem);
+    const heading = title || "聊天记录";
+    if (detail) return `[合并转发: ${heading} | ${detail}]`;
+    const des = truncateInline(extractXmlTag(xml, "des"), 160);
+    return des ? `[合并转发: ${heading} | ${des}]` : `[合并转发: ${heading}]`;
+  }
+
+  // 6: 文件
+  if (appType === 6 && title) {
+    const sizeText = formatBytesCompact(extractXmlTag(xml, "totallen"));
+    return sizeText ? `[文件: ${title} (${sizeText})]` : `[文件: ${title}]`;
+  }
+
+  // 5: 公众号文章 / 网页链接
+  if (appType === 5 && title) {
+    const url = extractXmlTag(xml, "url");
+    const des = truncateInline(extractXmlTag(xml, "des"), 80);
+    const parts = [`[链接: ${title}]`];
+    if (des && des !== title) parts.push(des);
+    if (url) parts.push(url);
+    return parts.join(" ");
+  }
+
+  // 33 / 36: 小程序卡片
+  if ((appType === 33 || appType === 36) && title) {
+    const srcName = extractXmlTag(xml, "sourcedisplayname");
+    const label = srcName ? `${srcName} - ${title}` : title;
+    return `[小程序: ${truncateInline(label, 120)}]`;
+  }
+
+  // 51: 视频号分享
+  if (appType === 51) {
+    const nick = extractXmlTag(xml, "nickname");
+    const desc = truncateInline(extractXmlTag(xml, "desc") || title, 100);
+    const label = [nick, desc].filter(Boolean).join(" - ") || "视频号内容";
+    return `[视频号: ${label}]`;
+  }
+
+  if (title) {
+    return `[分享: ${truncateInline(title, 120)}]`;
+  }
+  return "";
+}
+
 function summarizeParts(parts) {
   if (!Array.isArray(parts)) return "";
 
@@ -69,7 +206,18 @@ function summarizeParts(parts) {
 
       if (type === "text") {
         const text = typeof data.text === "string" ? data.text : "";
-        return text.startsWith("<") ? "[结构化消息]" : text;
+        if (text.startsWith("<")) {
+          return extractAppMsgSummary(text) || "[结构化消息]";
+        }
+        return text;
+      }
+
+      if (type === "file") {
+        const fname = String(data.name || data.file_name || "").trim();
+        const sizeText = formatBytesCompact(data.size || data.file_size);
+        if (fname) {
+          return sizeText ? `[文件: ${fname} (${sizeText})]` : `[文件: ${fname}]`;
+        }
       }
 
       return TYPE_LABELS[type] || `[${type}]`;
@@ -187,7 +335,18 @@ function normalizeInboxEvent(event, observedAt = new Date(), directory = null) {
     ? event.message.map((part) => String(part?.type || "unknown"))
     : [];
   const summarized = summarizeParts(event.message);
-  const content = summarized || String(event.show_content || "");
+  const rawSummary = extractAppMsgSummary(event.raw_message || "");
+  let content = summarized || String(event.show_content || "");
+  if (
+    rawSummary &&
+    (!content ||
+      content === "[文件]" ||
+      content === "[链接/文件]" ||
+      content === "[结构化消息]" ||
+      content === "[分享]")
+  ) {
+    content = rawSummary;
+  }
   const mentions = Array.isArray(event.mentions)
     ? event.mentions.map((item) => String(item)).filter(Boolean)
     : [];
@@ -775,6 +934,7 @@ module.exports = {
   appendRecord,
   applyContactDirectoryPayload,
   createRecentMessageCache,
+  extractAppMsgSummary,
   extractRecallEvent,
   insertInboxEvent,
   isMatchingProbe,
@@ -787,4 +947,5 @@ module.exports = {
   readArchiveRecords,
   showArchive,
   summarizeParts,
+  summarizeRecordItems,
 };

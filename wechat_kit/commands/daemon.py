@@ -145,6 +145,13 @@ def daemon_status(ctx, lane: str):
             "allowed_chats": cfg.get("allowed_chats", ["filehelper"]),
             "prefixes": cfg.get("prefixes", ["#ai", "/ai", "@ai", "ai:", "ai："]),
             "rules_count": len(cfg.get("rules") or []),
+            "inbound_listen": {
+                "enabled": bool((cfg.get("inbound_listen") or {}).get("enabled", False)),
+                "auto_reply_chats": (cfg.get("inbound_listen") or {}).get("auto_reply_chats") or [],
+                "ignore_chats": (cfg.get("inbound_listen") or {}).get("ignore_chats") or [],
+                "auto_fetch_images": bool((cfg.get("inbound_listen") or {}).get("auto_fetch_images", True)),
+                "auto_transcribe_voice": bool((cfg.get("inbound_listen") or {}).get("auto_transcribe_voice", True)),
+            },
             "inbox_db": _inbox_db_stats(db_path),
             "scan_cursor": cursor,
             "lane": {
@@ -256,6 +263,78 @@ def daemon_deny_chat(ctx, target: str):
     cfg["allowed_chats"] = after
     save_json_atomic(cfg_path, cfg)
     output_json({"ok": True, "removed": list(set(before) - set(after)), "allowed_chats": after})
+
+
+@daemon.command("mute-chat")
+@click.argument("target")
+@click.pass_context
+def daemon_mute_chat(ctx, target: str):
+    """将指定私聊或群聊加入入站监听静音列表（inbound_listen.ignore_chats）。"""
+    state_dir, _ = _ctx_paths(ctx)
+    cfg_path, cfg = ensure_config(state_dir)
+    app = ctx.obj
+    resolved = target
+    if target not in ("filehelper", "*") and app is not None and hasattr(app, "try_resolve_username"):
+        maybe = app.try_resolve_username(target)
+        if maybe:
+            resolved = maybe
+    inbound = cfg.setdefault("inbound_listen", {})
+    lst = [str(c) for c in (inbound.get("ignore_chats") or []) if str(c).strip()]
+    for val in (resolved, target):
+        if val and val not in lst:
+            lst.append(val)
+    inbound["ignore_chats"] = lst
+    save_json_atomic(cfg_path, cfg)
+    output_json({"ok": True, "muted": resolved, "input": target, "ignore_chats": lst})
+
+
+@daemon.command("unmute-chat")
+@click.argument("target")
+@click.pass_context
+def daemon_unmute_chat(ctx, target: str):
+    """从入站监听静音列表移除指定会话。"""
+    state_dir, _ = _ctx_paths(ctx)
+    cfg_path, cfg = ensure_config(state_dir)
+    app = ctx.obj
+    resolved = target
+    if target not in ("filehelper", "*") and app is not None and hasattr(app, "try_resolve_username"):
+        maybe = app.try_resolve_username(target)
+        if maybe:
+            resolved = maybe
+    inbound = cfg.setdefault("inbound_listen", {})
+    before = [str(c) for c in (inbound.get("ignore_chats") or []) if str(c).strip()]
+    after = [c for c in before if c not in (target, resolved)]
+    inbound["ignore_chats"] = after
+    save_json_atomic(cfg_path, cfg)
+    output_json({"ok": True, "removed": list(set(before) - set(after)), "ignore_chats": after})
+
+
+@daemon.command("auto-reply")
+@click.argument("target")
+@click.option("--off", is_flag=True, help="从自动回复白名单移除")
+@click.pass_context
+def daemon_auto_reply(ctx, target: str, off: bool):
+    """添加或移除入站自动回复白名单（inbound_listen.auto_reply_chats）。"""
+    state_dir, _ = _ctx_paths(ctx)
+    cfg_path, cfg = ensure_config(state_dir)
+    app = ctx.obj
+    resolved = target
+    if target not in ("filehelper", "*") and app is not None and hasattr(app, "try_resolve_username"):
+        maybe = app.try_resolve_username(target)
+        if maybe:
+            resolved = maybe
+    inbound = cfg.setdefault("inbound_listen", {})
+    before = [str(c) for c in (inbound.get("auto_reply_chats") or []) if str(c).strip()]
+    if off:
+        after = [c for c in before if c not in (target, resolved)]
+    else:
+        after = list(before)
+        for val in (resolved, target):
+            if val and val not in after:
+                after.append(val)
+    inbound["auto_reply_chats"] = after
+    save_json_atomic(cfg_path, cfg)
+    output_json({"ok": True, "enabled": not off, "target": resolved, "input": target, "auto_reply_chats": after})
 
 
 @daemon.group("rule")

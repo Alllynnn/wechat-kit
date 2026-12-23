@@ -134,6 +134,41 @@ class BridgeClient:
             return self._request("POST", "/send_group_msg", {"group_id": target_id, "message": segments}, timeout=90.0)
         return self._request("POST", "/send_private_msg", {"user_id": target_id, "message": segments}, timeout=90.0)
 
+    def send_reply(
+        self,
+        target_id: str,
+        text: str,
+        *,
+        refer_msg_id: str,
+        refer_sender: str,
+        refer_msg_type: int = 1,
+        refer_create_time_ms: int = 0,
+        refer_display_name: str = "",
+        refer_content: str = "",
+        refer_msgsource: str = "",
+        is_group: bool | None = None,
+    ) -> Any:
+        """Send a WeChat quoted reply (引用回复, appmsg type=57) via OneBot bridge."""
+        group = is_group if is_group is not None else target_id.endswith("@chatroom")
+        seg_type = {1: "text", 3: "image", 43: "video", 49: "file"}.get(int(refer_msg_type or 1), "text")
+        refer_seg: dict[str, Any] = {"type": seg_type, "data": {"text": refer_content} if seg_type == "text" else {}}
+        reply_msg: dict[str, Any] = {
+            "message_id": str(refer_msg_id),
+            "user_id": str(refer_sender),
+            "group_id": target_id if group else "",
+            "time": int(refer_create_time_ms or 0),
+            "msg_resource": str(refer_msgsource or ""),
+            "sender": {
+                "user_id": str(refer_sender),
+                "nickname": str(refer_display_name or refer_sender),
+            },
+            "message": [refer_seg],
+        }
+        segments = [{"type": "reply", "data": {"text": text, "reply_message": reply_msg}}]
+        if group:
+            return self._request("POST", "/send_group_msg", {"group_id": target_id, "message": segments}, timeout=65.0)
+        return self._request("POST", "/send_private_msg", {"user_id": target_id, "message": segments}, timeout=65.0)
+
     def send_pat(
         self,
         target_id: str,
