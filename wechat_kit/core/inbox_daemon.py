@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import hmac
 import json
@@ -18,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
+
+from .platform_compat import acquire_file_lock, release_file_lock
 
 DEFAULT_STATE_DIR = Path(
     os.environ.get("WECHAT_INBOX_DAEMON_DIR") or (Path.home() / ".config" / "wechat-inbox-daemon")
@@ -1047,8 +1048,8 @@ def run_daemon_loop(
     lock_path = state_dir / "daemon.lock"
     lock_fh = open(lock_path, "w", encoding="utf-8")
     try:
-        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        acquire_file_lock(lock_fh, exclusive=True, blocking=False)
+    except OSError:
         _log("Another wechat-inbox-daemon instance is already running; exiting.")
         lock_fh.close()
         return 0
@@ -1072,8 +1073,5 @@ def run_daemon_loop(
         _log("wechat-inbox-daemon stopped cleanly.")
         return 0
     finally:
-        try:
-            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
+        release_file_lock(lock_fh)
         lock_fh.close()

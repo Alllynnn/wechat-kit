@@ -12,6 +12,7 @@ _BRIDGE_ONLY_COMMANDS = {
     "version",
     "doctor",
     "setup-bridge",
+    "protocol",
     "bridge",
     "channels",
     "mp",
@@ -71,7 +72,7 @@ def cli(ctx, config_path):
       wx sns status | timeline | sync | detail | media | post | comment | like
       wx archive [--recalls]                 # 实时群归档与防撤回记录
     """
-    if ctx.invoked_subcommand in ("init", "version", "doctor", "setup-bridge"):
+    if ctx.invoked_subcommand in ("init", "version", "doctor", "setup-bridge", "protocol"):
         return
 
     require_db = ctx.invoked_subcommand not in _BRIDGE_ONLY_COMMANDS
@@ -118,6 +119,7 @@ from .commands.daemon import daemon
 from .commands.doctor import doctor
 from .commands.media import fetch_image, fetch_voice, voice_status
 from .commands.mp import mp
+from .commands.protocol import protocol
 from .commands.send import pat, send, send_file, send_image, send_video, send_voice
 from .commands.setup_bridge import setup_bridge
 from .commands.sns import sns
@@ -154,6 +156,7 @@ for _cmd in (
     sns,
     bridge,
     setup_bridge,
+    protocol,
     doctor,
     channels,
     mp,

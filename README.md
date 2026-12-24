@@ -37,6 +37,18 @@ wx setup-bridge --from-source
 
 > 底层 Go+Frida 二次开发与自动发版详见 [docs/bridge-development.md](docs/bridge-development.md)。
 
+### 跨平台协议桥接（Windows / Linux / macOS 无头通用）
+
+不依赖桌面端 Hook，内置**官方 iLink 协议**（扫码即用、零风控）与 **iPad 协议通用适配桥**（兼容 `GeWeChat` / `WeChatPadPro`），统一暴露本地 `127.0.0.1:58080` 接口与同一份 `inbox.db`：
+
+```bash
+wx protocol init --backend ilink      # 或 gewechat / wechatpadpro
+wx protocol login                     # 官方 iLink 扫码自动保存 bot_token
+wx protocol serve                     # 启动跨平台协议桥（Windows/Linux/macOS 通用）
+```
+
+> 完整配置与 Windows 无黑窗常驻脚本详见 [docs/protocol-bridge.md](docs/protocol-bridge.md)。
+
 ---
 
 ## 命令速查

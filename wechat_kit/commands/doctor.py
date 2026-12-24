@@ -162,6 +162,16 @@ def collect_doctor_report(config_path: str | None = None) -> Dict[str, Any]:
         required=False,
     )
 
+    # 9. Cross-platform protocol bridge readiness (iLink + Pad)
+    proto_cfg_file = Path(USER_HOME) / ".wechat-kit" / "protocol" / "config.json"
+    add(
+        "Cross-platform protocol bridge (iLink / Pad)",
+        proto_cfg_file.is_file(),
+        f"configured ({proto_cfg_file})" if proto_cfg_file.is_file() else "not initialized (optional on macOS; recommended on Windows/Linux)",
+        required=False,
+        fix="Run `wx protocol init --backend ilink` (or `gewechat` / `wechatpadpro`) and `wx protocol serve`.",
+    )
+
     has_fail = any(c["status"] == "FAIL" for c in checks)
     return {
         "ok": not has_fail,

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import json
 import os
 import re
@@ -16,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .bridge_client import BridgeClient, BridgeError
 from .config import load_bridge_settings
+from .platform_compat import acquire_file_lock, release_file_lock
 from .inbox_daemon import (
     DEFAULT_INBOX_DB,
     DEFAULT_STATE_DIR as DEFAULT_INBOX_DAEMON_DIR,
@@ -727,8 +727,8 @@ def run_bridge_daemon(
     state_dir.mkdir(parents=True, exist_ok=True)
     lock_fh = open(state_dir / "bridge.lock", "w", encoding="utf-8")
     try:
-        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        acquire_file_lock(lock_fh, exclusive=True, blocking=False)
+    except OSError:
         _log("Another wechat-astrbot-bridge instance is already running; exiting.")
         lock_fh.close()
         return 0
@@ -743,8 +743,5 @@ def run_bridge_daemon(
             )
         )
     finally:
-        try:
-            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
+        release_file_lock(lock_fh)
         lock_fh.close()
