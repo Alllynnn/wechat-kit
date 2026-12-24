@@ -1,9 +1,12 @@
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+
+@unittest.skipIf(sys.platform == "win32", "macOS/POSIX sudo ownership tests require pwd/os.chown")
 class InitTest(unittest.TestCase):
     def test_empty_existing_keys_retry_without_success(self):
         import importlib

@@ -93,6 +93,7 @@ class FakeProcess:
         self.returncode = -9
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS POSIX probe tests require AF_UNIX / POSIX permissions")
 class MacOSKeysTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()

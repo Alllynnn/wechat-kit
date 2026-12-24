@@ -152,8 +152,10 @@ test("writes JSONL archives with private permissions", (context) => {
     directory,
   );
 
-  const mode = fs.statSync(file).mode & 0o777;
-  assert.equal(mode, 0o600);
+  if (process.platform !== "win32") {
+    const mode = fs.statSync(file).mode & 0o777;
+    assert.equal(mode, 0o600);
+  }
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).content, "test");
 });
 
