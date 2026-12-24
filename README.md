@@ -20,6 +20,23 @@ uv tool install --editable .
 
 安装后即可全局使用 `wx`（同时保留 `wechat-cli` 别名）。
 
+### 一键体检与安装 Go+Frida Bridge（路线 B 自研源码 + CI 自动构建）
+
+本仓库已合规整合 GPL-3.0 的 Go + Frida Bridge 完整源码（`bridge/`）与 GitHub Actions `macos-15` 自动构建发布流水线，支持直接下载预编译 Release 或本地从源码编译：
+
+```bash
+# 一键检查环境就绪状态（只读查库 / Bridge / Node 监听 / 可选语音依赖）
+wx doctor
+
+# 下载 GitHub Actions 自动编译并校验 SHA256 的 macOS arm64 Bridge
+wx setup-bridge
+
+# 或在 macOS Apple Silicon 本机直接从 bridge/ 源码编译安装
+wx setup-bridge --from-source
+```
+
+> 底层 Go+Frida 二次开发与自动发版详见 [docs/bridge-development.md](docs/bridge-development.md)。
+
 ---
 
 ## 命令速查

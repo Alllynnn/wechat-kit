@@ -22,3 +22,7 @@ runtime/logs/
 runtime/group-messages/
 runtime/downloads/
 runtime/backups/
+
+dist-bridge/
+bridge/onebot
+uv.lock

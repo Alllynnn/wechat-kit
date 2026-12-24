@@ -1,13 +1,39 @@
 #!/bin/zsh
 set -euo pipefail
 
-project_root="${WECHAT_KIT_RUNTIME_DIR:-$HOME/Documents/mac/wechat_chatter}"
-runtime_dir="$project_root/dist/v4.2.5-bridge"
-onebot_dir="$runtime_dir/onebot"
-onebot_bin="$onebot_dir/onebot"
+universal_root="$HOME/.wechat-kit/runtime"
+legacy_root="$HOME/Documents/mac/wechat_chatter"
+if [[ -n "${WECHAT_KIT_RUNTIME_DIR:-}" ]]; then
+  project_root="$WECHAT_KIT_RUNTIME_DIR"
+elif [[ -x "$universal_root/bridge/onebot" ]]; then
+  project_root="$universal_root"
+elif [[ -d "$legacy_root" ]]; then
+  project_root="$legacy_root"
+else
+  project_root="$universal_root"
+fi
+
+if [[ -n "${WECHAT_KIT_ONEBOT_BIN:-}" ]]; then
+  onebot_bin="$WECHAT_KIT_ONEBOT_BIN"
+  onebot_dir="$(dirname "$onebot_bin")"
+elif [[ -x "$project_root/bridge/onebot" ]]; then
+  onebot_dir="$project_root/bridge"
+  onebot_bin="$onebot_dir/onebot"
+else
+  runtime_dir="$project_root/dist/v4.2.5-bridge"
+  onebot_dir="$runtime_dir/onebot"
+  onebot_bin="$onebot_dir/onebot"
+fi
+
 wechat_app="${WECHAT_KIT_APP:-/Applications/WeChat-Chatter.app}"
 wechat_bin="$wechat_app/Contents/MacOS/WeChat"
-wechat_conf="${WECHAT_KIT_HOOK_CONF:-$runtime_dir/wechat_version/4_2_1_9_mac.json}"
+if [[ -n "${WECHAT_KIT_HOOK_CONF:-}" ]]; then
+  wechat_conf="$WECHAT_KIT_HOOK_CONF"
+elif [[ -f "$onebot_dir/4_2_1_9_mac.json" ]]; then
+  wechat_conf="$onebot_dir/4_2_1_9_mac.json"
+else
+  wechat_conf="$project_root/dist/v4.2.5-bridge/wechat_version/4_2_1_9_mac.json"
+fi
 expected_wechat_version="${WECHAT_KIT_EXPECTED_VERSION:-4.2.1.9}"
 state_dir="$project_root/runtime"
 attached_pid_file="$state_dir/attached-wechat.pid"

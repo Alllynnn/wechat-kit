@@ -1,0 +1,238 @@
+NOTICE — bridge/ 第三方来源与许可证说明
+================================================
+
+本目录是 WeChat AI ChatBot 项目的 macOS OneBot 桥接，属于上游
+onebot 的 GPL-3.0 衍生/复用构建。完整许可证见同目录 LICENSE
+（GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007）。
+
+上游项目
+--------
+项目：  https://github.com/yincongcyincong/weixin-macos
+子目录：onebot/
+提交：  f222f37321f66d3a199cb3c7642f77f7504d85da
+日期：  2026-09-28
+作者：  yincongcyincong
+许可：  GPL-3.0（见 LICENSE，Copyright (C) 2026 yincongcyincong）
+
+本目录中与上游 onebot/ 完全一致、未修改的文件
+------------------------------------------------
+protobuf_handler.go
+img_builder.go
+upload_builder.go
+upload_app_builder.go
+voice_builder.go
+video_builder.go
+file_builder.go
+reply_builder.go
+resp_parser.go
+utils.go
+go.mod
+go.sum
+proto/（*.go、*.proto）
+utils_test.go
+protobuf_dump_test.go
+UPSTREAM_README.md（上游 onebot/readme.md）
+Makefile.upstream（上游 onebot/Makefile，仅作参考，不参与构建）
+
+已修改/衍生文件
+--------------
+script.js
+  以上游 onebot/script.js 为基础，同步了本仓库 hook/script.js 的 WeChat
+  4.2.x ABI 适配（入站消息、R3 发送、通讯录等）；4.2.1.3 于 2026-11-20 接入，
+  4.1.x 支持同时移除。该文件不是上游原版，修改来自 Hook 移植工作；GPL-3.0 同样
+  适用于这些修改。
+  2026-10-23：同步入站图片获取相关修复——下载 Hook 点改为可挂载的取参指令、
+  下载请求的变长字符串补齐长度/容量、消息 finalizer 命中即标记登录稳定。
+  维护方式：`hook/script.js` 是唯一事实来源，修改后运行
+  `bash scripts/sync_hook_script.sh` 覆盖本文件，并用
+  `bash scripts/sync_hook_script.sh --check` 校验；不要把哈希写死在文档里。
+
+main.go
+  新增 `-self_id`（App 传入当前账号，优先于 image_path 推导）与
+  `-log_file`（日志外置到 `~/Library/Logs/WeChatAI/bridge/macos.log`，
+  避免写入 app bundle 破坏 ad-hoc 签名）。其余启动流程与上游一致。
+  Frida ready 后调用 `restoreContactDBKeys()`，把本机受限缓存中的通讯录读取密钥用
+  `setDbKeys` 回灌给 hook（无缓存/失败只记日志，密钥不打印）。
+  2026-10-23：新增 `-media_dir`（入站图片落盘根目录）与 `POST /fetch_image` 路由。
+  2026-10-26：注册语音路由 `POST /fetch_voice`（入站语音下载/解密/解码）与
+  `POST /send_voice`（语音发送别名，与 /send_private_msg 的 voice 段共用契约）。
+  2026-11-07：新增 `initSNSConfig()`（从 `-wechat_conf` 读取 snsEnable/snsWrite、
+  以及发布时段/每日上限/最小间隔配置）与 `registerSNSHandlers()`（注册
+  `/sns/status|timeline|detail|media|sync|post|comment|like|objectop`）。
+  未启用时 handler 返回 404；SNS 请求全部在 bridge 内编解码（protobuf 不经过 hook）。
+  2026-11-22：`incoming_message` 不再 `go HandleIncomingMessage`，改为
+  `enqueueIncomingMessage` 单 worker 队列（按到达顺序串行推送）；启动时
+  `startIncomingWorker()`。
+
+logger.go
+  日志文件路径改为由 `-log_file` 指定，并在启动时创建所在目录。
+
+param.go
+  为 `WechatMessage` 增加 `is_self` / `from_wxid` / `to_wxid` / `sender_wxid` /
+  `target_id` 字段（自消息方向与会话归属），以及 `pat_from_wxid` /
+  `pat_chat_wxid` / `pat_target_wxid` / `pat_suffix` / `pat_template`
+  （拍一拍目标判定）；同时接收 `-self_id` 覆盖值。
+  2026-10-23：`Config` 增加 `media_dir`（`-media_dir`）。
+  2026-10-26：`SendRequestData` 增加 `pcm16k`（base64 的 16k 单声道 s16le）与
+  `duration_ms`，供语音发送扩展与入站 voice 段透传（否则 HandleMsg 反序列化再
+  序列化时会静默丢弃）。
+
+incoming.go
+  4.1.15 Message finalizer 入站事件归一化：把 `hook/script.js` 上报的
+  `incoming_message` 转换成 OneBot 事件并推送到 HTTP/WS。
+  归一化前先清洗旧 hook 的非法群 ID（2026-10-21 修复）：`group_id` 非空但
+  不以 `@chatroom` 结尾时清空，并把 `message_type` 从 group 降为 private；
+  `pat_chat_wxid` 同理，私聊拍一拍不再被当成群。selfID 为空时也会执行清洗。
+  自己发出的群消息若 `group_id` 缺失而 `to_wxid` 是合法群 ID，则补回
+  `group_id` 并按群聊路由（旧 hook 的群自消息归位）。
+  归一化后调用 `enrichIncomingSender`，用通讯录目录补全 `sender.nickname`
+  与群事件 `group_name`（目录未命中时保持原样）；拍一拍的 `pat_*` 字段
+  透传（不参与 is_self 改写），仅非法 `pat_chat_wxid` 会被清空。
+  2026-10-23：推送前调用 `registerIncomingImage`，解析入站图片 XML 并登记
+  按需下载元数据，把文本占位替换成无 data 的 image 段。
+  2026-10-23：`收到入站消息事件` 日志降为 Debug（保留 `data_len`），历史回放时
+  不再每条事件写 Info 日志。
+  2026-10-26：推送前调用 `registerIncomingVoice`，解析入站 `<voicemsg>` 并登记
+  按需下载元数据，把 `[语音]` 文本占位替换成无文件的 voice 段（duration_ms 可空）。
+  2026-11-22：新增 `incomingEvents` 单 worker 队列（`enqueueIncomingMessage` /
+  `runIncomingWorker`）：入站事件按到达顺序串行处理，单条事件 panic 只记日志、
+  不终止队列；队列满时对 Frida 回调施加背压而不丢事件。
+
+worker.go
+  新增 `pat` 发送分支：构建 appmsg type=62 的 `SendAppMsgReq` 并调用 hook
+  `triggerSendPatMessage`；R3 模式下 `pat` 与 `text`/`reply` 一样提交后不再等待
+  buf2resp。**App 已不再发送 `pat` 段**（2026-10-21 移除原生回拍），该分支保留为
+  历史/实验路径，`r3PatSend` 永久保持 `false`。
+  2026-10-23：入站图片事件经过 `SendWebSocketMsg → HandleMsg` 时，legacy 的
+  `image` 分支会尝试把空 `data.text` 当 XML 解析并返回 EOF，导致整条图片事件被丢弃。
+  现在空文本/无 data 的 image 段直接跳过 legacy 下载逻辑，事件原样转发给 App。
+  2026-11-22：R3 媒体止血——hook 返回 `unsupported:media` 时 `send_image` /
+  `send_video` / `send_file_simple` 映射为 `errMediaSendUnsupported`（HTTP 501
+  `media_send_unsupported`）；发送失败时清理本次 base64 媒体新建在 `-image_path`
+  的临时文件（`pendingMediaTempPaths` / `removeTempMediaFile`）。
+
+websocket.go
+  新增 WS 动作 `get_contact_directory`：按 `image_path` 推导 `db_storage`，
+  调 hook `getContactDirectory`，成功回 `{echo,status:"ok",data:<目录>}`，
+  失败回 `{echo,status:"failed",error}`；`at` 昵称在群成员缓存未命中时
+  回退通讯录昵称。另支持 `pat` 消息段。另按 gofmt 清理了空白（无语义变化）。
+  2026-10-23：事件推送不再受 `send_interval` 延迟：`SendWebSocketMsg` 里的固定
+  sleep 已删除，事件立即写 WS；`send_interval` 只约束真正发往微信的消息
+  （`worker.go SendWechatMsg`）。`发送数据` / `收到消息` 日志降为 Debug，只记
+  字节长度与最多 256 字符的截断预览（新增 `truncateForLog` / `logEventDebug`），
+  不再打印完整事件 JSON。
+  2026-11-22：WS 连接健康——服务端每 15s ping，pong/入站消息续期 30s 读截止时间；
+  超时说明连接已半开，主动 dropWSConn 并清空全局 conn，App 重连不再长期 409。
+  `/test_ws` 请求体上限 1 MiB（`http.MaxBytesReader`，超限 413）。
+
+http.go
+  `/send_group_msg` 的 `at` 昵称同样在群成员缓存未命中时回退通讯录昵称
+  （与 WS 发送路径共用 `resolveAtNickname`）。`pat` 消息段解析保留为历史路径
+  （App 不再发送）；入站 `pat_*` 结构化字段保留给 App 做拍一拍文字/AI 回复。
+  另按 gofmt 删除文件末尾空行（无语义变化）。
+  2026-10-23：新增 `fetchImageHandler`（`POST /fetch_image`，Bearer 鉴权、
+  按 `message_id` 触发入站图片下载并返回本地路径）。
+  2026-10-23：`SendHttpReq` 同步删除 `send_interval` sleep，入站事件立即 POST；
+  `发送数据` 日志降为 Debug，只记字节长度与最多 256 字符的截断预览。
+  2026-10-26：`sendHandler` 支持 voice 段的 `data.pcm16k` 扩展（16k 单声道 s16le
+  base64；也兼容 16k WAV base64），交给 `sendVoicePCM16k` 用 go-silk 编码
+  Tencent SILK；Hook 未支持时
+  返回 `{"ok":false,"error":"voice_send_unsupported"}`，App 降级文字。
+  2026-11-22：`/send_*` 对 `errMediaSendUnsupported` 返回 HTTP 501
+  `{"status":"failed","error":"media_send_unsupported","message":"R3 模式仅支持文本/语音"}`；
+  `/fetch_image` 请求体上限 64 KiB（超限 413）。
+
+msg.go
+  2026-10-23：`Download()` 在某个 CDN key 的首个分片到达时记录下载代次与 key，
+  供入站图片获取在真机 key 被规范化时兜底匹配（`latestDownloadAfter`）。
+  同时把该函数的启动日志从打印 `file_id`（可能含账号）与 `cdn_url`（CDN key）
+  改为只记录媒体长度（隐私红线）。其余逻辑与上游一致。
+
+本项目新增文件（非上游代码）
+----------------------------
+NOTICE                    本说明
+.gitignore                构建产物忽略规则
+media.go                  入站图片获取：图片 XML 解析、`pendingImageJobs` 登记、
+                          Frida `triggerDownload` 触发、下载分片等待、AES-ECB
+                          解密、图片魔数校验、`-media_dir` 落盘与 `/fetch_image`
+                          handler（2026-10-23）
+media_test.go             上述逻辑的单元测试（XML 解析、事件段替换、解密、注入式
+                          下载触发、HTTP 鉴权/参数/错误映射；不连接微信/Frida）
+http_auth_test.go         无 Gadget 场景下验证 HTTP 鉴权、参数校验与 /ws 动作的
+                          httptest 测试（不启动真实端口、不连接 Frida）
+websocket_test.go         WS 连接健康测试：读空闲超时清理半开连接、pong 续期、
+                          断开后重连不再 409、单连接 409 仍生效（httptest）
+http_body_limit_test.go   /test_ws 1 MiB、/fetch_image 与 /fetch_voice 64 KiB、
+                          /send_voice 16 MiB 的 MaxBytesReader/413 测试
+incoming_queue_test.go    入站事件单 worker 队列的顺序/串行性与 panic 恢复测试
+media_r3_test.go          R3 媒体标记 → media_send_unsupported 映射（HTTP 501）与
+                          base64 媒体临时文件清理测试（临时目录，不连接 Frida）
+incoming_msg_test.go      `HandleMsg` 序列化保留 mentions / 自消息字段的回归测试
+incoming_normalize_test.go 入站事件归一化（自消息、群聊、@、非法帧、非法群 ID
+                          清洗、旧 hook 群自消息补群）单元测试
+sns_proto.go              朋友圈（SNS）protobuf 编解码（2026-11-07）：手写
+                          google.golang.org/protobuf/encoding/protowire，覆盖
+                          TimeLine/Sync/Post/Comment/ObjectOp/SnsObject/评论，
+                          mac 4.2 规则（无 BaseRequest、4 处 SKBuiltinBuffer_t 包裹、
+                          ClientCheckDat=field 28、snsId uint64、未知字段跳过），
+                          以及 <TimelineObject> XML 解析/纯文字构造。不依赖 protoc。
+sns.go                    朋友圈客户端状态层：snsEnable/snsWrite 开关、SNSRPC 接口
+                          （snsStatus/snsPrime/snsRequest+snsPoll/snsMedia）、
+                          可注入 fake、读/写串行、8s/12s 超时、只读帖缓存、
+                          写频率限制与发布时段/每日上限策略、错误码映射。
+sns_http.go               `/sns/*` HTTP 端点：Bearer 鉴权、404/401/403/409/429/502/
+                          503/504 错误码、timeline/detail/media/sync 读取与写接口
+                          门禁（写开关默认关；发布协议未验证前不发送半成品）。
+sns_proto_test.go         上述编解码/SyncKey/XML 单测（含 Frida 适配器 JSON 解析）。
+sns_test.go               开关/并发/超时/限流/缓存/可见性与发布策略单测。
+sns_http_test.go          httptest 端点测试（fake SNSRPC，不连接 Frida/微信）。
+sns_fixtures_test.go      mac 4.2.0.12 真机抓包的脱敏请求 fixture（hex 文本；
+                          wxid/昵称/正文/ClientId/ClientCheckDat/snsId 均为占位符）。
+sns_response_fixtures_test.go 真机 SnsTimeLineResponse（33,908B，10 条动态）的
+                          脱敏子集（3 条动态、保留 mac 未知字段），用于校准解析器；
+                          原始响应只在本机 _local/（gitignored），不入库。
+sns_response_test.go      真机响应 fixture 的字段/包裹/归一化回归测试。
+contact.go                通讯录目录：`get_contact_directory` 的路径推导、
+                          目录缓存与入站昵称/群名补全、群 @ 昵称回退，以及
+                          本机受限密钥缓存（0600、原子写）与启动回灌
+contact_test.go           上述逻辑的单元测试（路径推导、JSON 解析、缓存、密钥文件
+                          权限/往返、入站补全、httptest WS 动作；不连接微信/Frida）
+voice.go                  入站语音获取（2026-10-26）：`<voicemsg>` XML 解析、
+                          `pendingVoiceJobs` 登记、`[语音]` → 无文件 voice 段、
+                          `POST /fetch_voice`（自然分片优先 + triggerDownload
+                          fileType 15（0x0F，4.2 语音）+ AES-ECB 解密 + SILK 魔数校验 +
+                          .silk 落盘 + go-silk 解码 16k PCM + WAV 落盘 + 幂等缓存）；
+                          出站 `POST /send_voice` / voice 段 `data.pcm16k`：官方 SILK SDK
+                          24k WeChat 兼容编码（cgo 包 silkenc）；R3 模式 + 句柄就绪时等待语音发送结果，
+                          未就绪返回 voice_handle_missing / voice_send_unsupported；
+                          /fetch_voice 请求体上限 64 KiB、/send_voice 16 MiB（413）
+r3seed.go                 文本/语音发送句柄按微信 PID 持久化（voice_seed 与 seed
+                          共用记录；bridge 重启自动恢复，微信重启自动失效）
+silkenc/                  SILK SDK（Skype 2006–2012 许可，见 LICENSES/SILK-SDK.txt；
+                          kn007/silk-v3-decoder 封装 MIT）的 cgo 封装：
+                          16k PCM 输入由 bridge 重采样到 24k、20ms 对齐后编码为
+                          WeChat/QQ 兼容 SILK v3；go-silk 仅保留入站解码
+main.go                   r3_voice_seed 事件、启动时恢复 voice 句柄、voice 发送配置读取
+voice_test.go             上述逻辑的单元测试（XML 解析、AES 解密/截断、WAV 头、SILK
+                          解码/编码、handler 鉴权/参数/未知 id/幂等、发送契约；
+                          使用合成数据与 testdata 里的 TTS 合成 SILK 样本，不连接微信/Frida）
+testdata/voice_sample.silk TTS 合成语音样本（5.2s / 16k / Tencent SILK 头；
+                          不含真人聊天音频，SHA256 见 testdata/README.md）
+
+注意：`bridge/script.js` 必须与 `hook/script.js` 保持同步（bridge 只读取自己
+目录下的副本）。修改 Hook 脚本后请运行 `bash scripts/sync_hook_script.sh`，
+`scripts/check.sh` 会在不一致时失败。
+
+构建依赖与再分发
+----------------
+- frida-core-devkit 17.8.0 (macos-arm64)，来源：
+  https://github.com/frida/frida/releases/download/17.8.0/frida-core-devkit-17.8.0-macos-arm64.tar.xz
+  Frida 使用 wxWindows Library Licence 3.1（GNU Library GPL v2 加静态链接
+  例外，允许以二进制形式再分发）。onebot 将 libfrida-core.a 静态链接进
+  可执行文件；该许可证的例外条款允许此做法。上层分发仍需遵守 GPL-3.0。
+- Go 1.25.14（BSD-3-Clause）仅用于构建，不随产物分发。
+- Go module 依赖见 go.mod/go.sum，各自保留其原始许可证（MIT/BSD/
+  Apache-2.0/ISC 等）。
+
+再分发 onebot 二进制时，请同时提供本目录源码（GPL-3.0 的要求），并保留
+本 NOTICE 与 LICENSE。

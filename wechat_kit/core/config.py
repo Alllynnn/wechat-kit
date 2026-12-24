@@ -177,7 +177,15 @@ def _read_raw_config(config_path=None):
 def load_bridge_settings(config_path=None):
     """加载本地 OneBot bridge 运行时配置（不强依赖 db_dir/all_keys.json）。"""
     cfg, _ = _read_raw_config(config_path)
-    default_runtime = os.path.join(USER_HOME, "Documents", "mac", "wechat_chatter")
+    universal_runtime = os.path.join(USER_HOME, ".wechat-kit", "runtime")
+    legacy_runtime = os.path.join(USER_HOME, "Documents", "mac", "wechat_chatter")
+    if os.path.isdir(os.path.join(universal_runtime, "bridge")):
+        default_runtime = universal_runtime
+    elif os.path.isdir(legacy_runtime):
+        default_runtime = legacy_runtime
+    else:
+        default_runtime = universal_runtime
+
     runtime_dir = os.environ.get("WECHAT_KIT_RUNTIME_DIR") or cfg.get("runtime_dir") or default_runtime
     runtime_dir = os.path.expanduser(runtime_dir)
 
@@ -197,10 +205,17 @@ def load_bridge_settings(config_path=None):
         or cfg.get("archive_dir")
         or os.path.join(runtime_dir, "runtime", "group-messages")
     )
+    universal_conf = os.path.join(runtime_dir, "bridge", "4_2_1_9_mac.json")
+    legacy_conf = os.path.join(runtime_dir, "dist", "v4.2.5-bridge", "wechat_version", "4_2_1_9_mac.json")
+    default_conf = (
+        universal_conf
+        if os.path.isfile(universal_conf) or not os.path.isfile(legacy_conf)
+        else legacy_conf
+    )
     wechat_conf = (
         os.environ.get("WECHAT_KIT_HOOK_CONF")
         or cfg.get("wechat_conf")
-        or os.path.join(runtime_dir, "dist", "v4.2.5-bridge", "wechat_version", "4_2_1_9_mac.json")
+        or default_conf
     )
     wechat_app = (
         os.environ.get("WECHAT_KIT_APP")
