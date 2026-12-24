@@ -265,11 +265,17 @@ test("normalizes self-sent group command and deduplicates in SQLite inbox.db", (
   assert.equal(rec.is_self, true);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "inbox-db-test-"));
-  context.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const dbPath = path.join(tmp, "inbox.db");
   const db = openInboxDb(dbPath);
   assert.ok(db, "node:sqlite should be available");
-  context.after(() => db.close());
+  context.after(() => {
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
 
   const id1 = insertInboxEvent(db, rec);
   const id2 = insertInboxEvent(db, rec);
